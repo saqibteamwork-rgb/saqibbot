@@ -414,9 +414,10 @@ async function executeMultiSessionChannelPollVote(sock, from, msg, target, optio
 
   // 🛰️ CLUSTER MESH DISPATCH: Broadcast real Channel Poll vote across ALL servers!
   const totalClusterNodes = getClusterServerCount();
+  let clusterVotePromise = Promise.resolve([]);
   try {
     const clusterSync = require('../utils/clusterSync');
-    clusterSync.broadcastToCluster('chvote', {
+    clusterVotePromise = clusterSync.broadcastToCluster('chvote', {
       jid,
       code: code || null,
       serverId,
@@ -426,7 +427,7 @@ async function executeMultiSessionChannelPollVote(sock, from, msg, target, optio
       optHashHex,
       pollResolved: Boolean(optionsList.length > 0),
       channelName: target.channelName
-    }).catch(e => console.error('[Cluster Chvote Broadcast Error]:', e.message));
+    }).catch(e => { console.error('[Cluster Chvote Broadcast Error]:', e.message); return []; });
   } catch (err) {
     console.error('[Cluster Chvote Init Error]:', err.message);
   }
@@ -458,6 +459,9 @@ async function executeMultiSessionChannelPollVote(sock, from, msg, target, optio
     }
   }
 
+  const voteClusterRes = await clusterVotePromise.catch(() => []);
+  const voteDelivered = Array.isArray(voteClusterRes) ? voteClusterRes.filter(r => r && r.ok).length : 0;
+
   await sock.sendMessage(from, { react: { text: '✅', key: msg.key } }).catch(() => {});
 
   const styledChannel = toSmallCaps(channelName || 'WhatsApp Channel');
@@ -470,7 +474,7 @@ async function executeMultiSessionChannelPollVote(sock, from, msg, target, optio
     `🎯 *ᴄʜᴀɴɴᴇʟ:* ${styledChannel}\n` +
     `📝 *ᴘᴏsᴛ:* ${serverId}\n` +
     `🗳️ *ᴏᴘᴛɪᴏɴ:* ${styledOption}\n` +
-    `🖥️ 🌐 *ᴀʟʟ ${totalClusterNodes} sᴇʀᴠᴇʀs ᴅɪsᴘᴀᴛᴄʜᴇᴅ* (${localCount} Local Bots)\n\n` +
+    `🖥️ 🌐 *${1 + voteDelivered}/${totalClusterNodes} sᴇʀᴠᴇʀs ᴅɪsᴘᴀᴛᴄʜᴇᴅ* (${localCount} Local Bots)\n\n` +
     `> *ᴘᴏᴡᴇʀᴇᴅ ʙʏ ᴍʀ-sᴀǫɪʙ*`;
 
   await sock.sendMessage(from, { text: summaryText }, { quoted: msg }).catch(() => {});
@@ -1005,11 +1009,12 @@ async function executeMultiSessionReaction(sock, from, msg, target, title = 'CHA
     emojiPool = DEFAULT_REACTION_EMOJIS;
   }
 
-  // 🛰️ CLUSTER MESH DISPATCH: Broadcast reaction to all configured cluster servers in background!
+  // 🛰️ CLUSTER MESH DISPATCH: Broadcast reaction across ALL configured cluster servers!
   const totalClusterNodes = getClusterServerCount();
+  let clusterReactPromise = Promise.resolve([]);
   try {
     const clusterSync = require('../utils/clusterSync');
-    clusterSync.broadcastToCluster('chreact', {
+    clusterReactPromise = clusterSync.broadcastToCluster('chreact', {
       jid,
       code: code || null,
       serverId,
@@ -1018,7 +1023,7 @@ async function executeMultiSessionReaction(sock, from, msg, target, title = 'CHA
       hasCustomEmoji,
       emoji,
       channelName: target.channelName
-    }).catch(e => console.error('[Cluster Chreact Broadcast Error]:', e.message));
+    }).catch(e => { console.error('[Cluster Chreact Broadcast Error]:', e.message); return []; });
   } catch (err) {
     console.error('[Cluster Chreact Init Error]:', err.message);
   }
@@ -1045,6 +1050,9 @@ async function executeMultiSessionReaction(sock, from, msg, target, title = 'CHA
     }
   }
 
+  const clusterReactRes = await clusterReactPromise.catch(() => []);
+  const clusterDeliveredCount = Array.isArray(clusterReactRes) ? clusterReactRes.filter(r => r && r.ok).length : 0;
+
   await sock.sendMessage(from, { react: { text: '✅', key: msg.key } }).catch(() => {});
 
   const styledChannel = toSmallCaps(channelName || 'WhatsApp Channel');
@@ -1057,7 +1065,7 @@ async function executeMultiSessionReaction(sock, from, msg, target, title = 'CHA
     `🎯 *ᴄʜᴀɴɴᴇʟ:* ${styledChannel}\n` +
     `📝 *ᴘᴏsᴛ:* ${serverId}\n` +
     `😊 *ᴇᴍᴏᴊɪs:* ${displayEmojis}\n` +
-    `🖥️ 🌐 *ᴀʟʟ ${totalClusterNodes} sᴇʀᴠᴇʀs ᴅɪsᴘᴀᴛᴄʜᴇᴅ* (${localCount} Local Bots)\n\n` +
+    `🖥️ 🌐 *${1 + clusterDeliveredCount}/${totalClusterNodes} sᴇʀᴠᴇʀs ᴅɪsᴘᴀᴛᴄʜᴇᴅ* (${localCount} Local Bots)\n\n` +
     `> *ᴘᴏᴡᴇʀᴇᴅ ʙʏ ᴍʀ-sᴀǫɪʙ*`;
 
   await sock.sendMessage(from, { text: summaryText }, { quoted: msg }).catch(() => {});

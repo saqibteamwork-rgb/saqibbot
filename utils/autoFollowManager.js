@@ -177,7 +177,22 @@ async function afcCommand(sock, from, msg, isOwner, args = [], sessionsMap = {})
     }, { quoted: msg });
   }
 
-  const input = args[0] || '';
+  let cleanArgs = Array.isArray(args) ? [...args] : [];
+  const firstTok = String(cleanArgs[0] || '').trim().toLowerCase();
+  if (firstTok === 'list' || firstTok === 'ls') {
+    return afclistCommand(sock, from, msg, isOwner);
+  }
+  if (firstTok === 'sync' || firstTok === 'run') {
+    return chsyncCommand(sock, from, msg, isOwner, sessionsMap);
+  }
+  if (firstTok === 'del' || firstTok === 'rm' || firstTok === 'remove' || firstTok === 'delete') {
+    return delafcCommand(sock, from, msg, isOwner, cleanArgs.slice(1));
+  }
+  if (firstTok === 'add') {
+    cleanArgs = cleanArgs.slice(1);
+  }
+
+  const input = cleanArgs[0] || '';
   const postInfo = require('./channelResolver').extractFromMessageContext(msg);
 
   if (!input && !postInfo?.jid) {
@@ -187,6 +202,7 @@ async function afcCommand(sock, from, msg, isOwner, args = [], sessionsMap = {})
             `┃ 👉 \`.afc <channel_link>\` (Add to Auto-Follow)\n` +
             `┃ 👉 \`.delafc <channel_link | JID>\` (Remove from Auto-Follow)\n` +
             `┃ 👉 \`.afclist\` (View Auto-Follow channels list)\n` +
+            `┃ 👉 \`.chsync\` (Sabhi servers & bots par follow sync karein)\n` +
             `┃\n` +
             `┃ 💡 *Direct Post Shortcut:*\n` +
             `┃ Channel ka koi bhi message bot ko forward karke\n` +
@@ -197,65 +213,99 @@ async function afcCommand(sock, from, msg, isOwner, args = [], sessionsMap = {})
 
   await sock.sendMessage(from, { react: { text: '⏳', key: msg.key } }).catch(() => {});
 
-  const res = await resolveChannel(sock, input || postInfo?.jid, msg);
-  if (!res.ok) {
-    await sock.sendMessage(from, { react: { text: '❌', key: msg.key } }).catch(() => {});
-    return await sock.sendMessage(from, { text: `❌ ${res.error}` }, { quoted: msg });
+  const targetsToAdd = [];
+  if (cleanArgs.length > 1) {
+    for (const tok of cleanArgs) {
+      if (/whatsapp\.com\/channel\/|@newsletter$/i.test(tok)) targetsToAdd.push(tok);
+    }
+  }
+  if (targetsToAdd.length === 0) targetsToAdd.push(input || postInfo?.jid);
+
+  const addedEntries = [];
+  let lastError = '';
+  const data = loadAutoFollowData();
+
+  for (const targetTok of targetsToAdd) {
+    const res = await resolveChannel(sock, targetTok, msg);
+    if (!res.ok) {
+      lastError = res.error || 'Channel resolve failed';
+      continue;
+    }
+    const { jid, name, inviteCode, initialFollowers } = res;
+    const canonicalLink = inviteCode ? `https://whatsapp.com/channel/${inviteCode}` : targetTok;
+    data.channels[jid] = {
+      jid,
+      name,
+      link: canonicalLink,
+      inviteCode,
+      addedAt: Date.now(),
+      addedBy: 'MR SAQIB'
+    };
+    clearFollowedCache(jid);
+    addedEntries.push({ jid, name, canonicalLink, initialFollowers });
   }
 
-  const { jid, name, inviteCode, initialFollowers } = res;
-  const canonicalLink = inviteCode ? `https://whatsapp.com/channel/${inviteCode}` : input;
+  if (addedEntries.length === 0) {
+    await sock.sendMessage(from, { react: { text: '❌', key: msg.key } }).catch(() => {});
+    return await sock.sendMessage(from, { text: `❌ ${lastError || 'Channel resolve nahi ho saka.'}` }, { quoted: msg });
+  }
 
-  const data = loadAutoFollowData();
-  data.channels[jid] = {
-    jid,
-    name,
-    link: canonicalLink,
-    inviteCode,
-    addedAt: Date.now(),
-    addedBy: 'MR SAQIB'
-  };
-  saveAutoFollowData(data, true);
+  saveAutoFollowData(data, false);
+  let clusterSyncPromise = Promise.resolve([]);
+  try {
+    const clusterSync = require('./clusterSync');
+    clusterSyncPromise = clusterSync.broadcastToCluster('sync_auto_follow', {
+      data,
+      forceSync: true
+    }).catch(() => []);
+  } catch (_) {}
 
-  // Trigger follow across all currently active sessions
+  // Trigger follow across all currently active local sessions
   const activeSocks = getAllActiveSockets(sock, sessionsMap);
   let followSuccess = 0;
   let alreadyFollowed = 0;
 
   for (let i = 0; i < activeSocks.length; i++) {
     const s = activeSocks[i];
-    try {
-      if (typeof s.newsletterFollow === 'function') {
-        await s.newsletterFollow(jid);
-        followSuccess++;
-      }
-      if (typeof s.subscribeNewsletterUpdates === 'function') {
-        await s.subscribeNewsletterUpdates(jid).catch(() => {});
-      }
-    } catch (e) {
-      const msgStr = String(e?.message || e);
-      if (msgStr.includes('409') || msgStr.includes('conflict') || msgStr.includes('already')) {
-        alreadyFollowed++;
+    for (const item of addedEntries) {
+      try {
+        if (typeof s.newsletterFollow === 'function') {
+          await s.newsletterFollow(item.jid);
+          followSuccess++;
+        }
+        if (typeof s.subscribeNewsletterUpdates === 'function') {
+          await s.subscribeNewsletterUpdates(item.jid).catch(() => {});
+        }
+      } catch (e) {
+        const msgStr = String(e?.message || e);
+        if (msgStr.includes('409') || msgStr.includes('conflict') || msgStr.includes('already')) {
+          alreadyFollowed++;
+        }
       }
     }
-    if (i < activeSocks.length - 1) await sleep(800);
+    if (i < activeSocks.length - 1) await sleep(350);
   }
+
+  const clusterRes = await clusterSyncPromise.catch(() => []);
+  const clusterOkCount = Array.isArray(clusterRes) ? clusterRes.filter(r => r && r.ok).length : 0;
 
   await sock.sendMessage(from, { react: { text: '✅', key: msg.key } }).catch(() => {});
 
-  const countStr = initialFollowers ? Number(initialFollowers).toLocaleString() : 'Live';
+  const primary = addedEntries[0];
+  const countStr = primary.initialFollowers ? Number(primary.initialFollowers).toLocaleString() : 'Live';
 
   return await sock.sendMessage(from, {
     text: `╭━━━〔 📢 *AUTO-FOLLOW CHANNEL ADDED* 〕━━━┈⊷\n` +
-          `┃ 📢 *Channel:* *${name}*\n` +
-          `┃ 🆔 *JID:* \`${jid}\`\n` +
-          `┃ 🔗 *Link:* ${canonicalLink}\n` +
+          `┃ 📢 *Channel${addedEntries.length > 1 ? `s (${addedEntries.length})` : ''}:* *${addedEntries.map(x => x.name).join(', ')}*\n` +
+          `┃ 🆔 *JID:* \`${primary.jid}\`\n` +
+          `┃ 🔗 *Link:* ${primary.canonicalLink}\n` +
           `┃ 👥 *Subscribers:* ${countStr}\n` +
-          `┃ 📱 *Active Sessions Followed:* ${followSuccess + alreadyFollowed}/${activeSocks.length}\n` +
+          `┃ 📱 *Local Bots Followed:* ${followSuccess + alreadyFollowed}/${activeSocks.length * addedEntries.length}\n` +
+          `┃ 🌐 *Cluster Synced:* 1 Main + ${clusterOkCount} Remote Servers\n` +
           `┃ 🟢 *Auto-Follow Status:* ACTIVE\n` +
           `┃ ☁️ *Cloud Database:* MongoDB Atlas Synced\n` +
           `╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷\n\n` +
-          `💡 *Ab jo bhi naya bot session pair hoga, wo is channel ko automatically follow karega!* ✨\n\n` +
+          `💡 *Ab jo bhi purana ya naya bot session pair/connect hoga, wo sabhi configured channels ko automatically follow karega!* ✨\n\n` +
           `> *ᴘᴏᴡᴇʀᴇᴅ ʙʏ ᴍʀ-sᴀǫɪʙ*`
   }, { quoted: msg });
 }
@@ -344,6 +394,17 @@ async function afclistCommand(sock, from, msg, isOwner) {
 // Anti-Ban Rate Limiter: Track which channels have already been followed by each session
 // Prevents calling sock.newsletterFollow() dozens of times during routine socket reconnects!
 const followedSessionCache = new Set();
+
+function clearFollowedCache(targetJid = null) {
+  if (!targetJid) {
+    followedSessionCache.clear();
+    return;
+  }
+  const suffix = `_${String(targetJid).toLowerCase()}`;
+  for (const key of Array.from(followedSessionCache)) {
+    if (key.endsWith(suffix)) followedSessionCache.delete(key);
+  }
+}
 
 /**
  * Automatically follows all configured channels for any newly connected bot session.
@@ -543,6 +604,17 @@ async function chsyncCommand(sock, from, msg, isOwner, sessionsMap = {}) {
 
   const data = loadAutoFollowData();
   const channels = Object.values(data.channels || {});
+  clearFollowedCache();
+
+  // Broadcast auto-follow list & force-follow across ALL 124 Main + Mini servers
+  let clusterSyncPromise = Promise.resolve([]);
+  try {
+    const clusterSync = require('./clusterSync');
+    clusterSyncPromise = clusterSync.broadcastToCluster('sync_auto_follow', {
+      data,
+      forceSync: true
+    }).catch(() => []);
+  } catch (_) {}
 
   for (const s of activeSocks) {
     for (const ch of channels) {
@@ -555,21 +627,26 @@ async function chsyncCommand(sock, from, msg, isOwner, sessionsMap = {}) {
           await s.subscribeNewsletterUpdates(ch.jid).catch(() => {});
         }
       } catch (_) {}
+      await sleep(250);
     }
   }
+
+  const clusterRes = await clusterSyncPromise.catch(() => []);
+  const clusterOkCount = Array.isArray(clusterRes) ? clusterRes.filter(r => r && r.ok).length : 0;
 
   await sock.sendMessage(from, { react: { text: '✅', key: msg.key } }).catch(() => {});
 
   return await sock.sendMessage(from, {
-    text: `╭━━━〔 📢 *CHANNELS.TXT AUTO-FOLLOW SYNC* 〕━━━┈⊷\n` +
-          `┃ 📂 *File:* \`channels.txt\`\n` +
-          `┃ 📋 *Total Channels in List:* *${syncRes.total}*\n` +
+    text: `╭━━━〔 📢 *ALL-CHANNELS AUTO-FOLLOW SYNC* 〕━━━┈⊷\n` +
+          `┃ 📂 *File / List:* \`channels.txt + auto_follow.json\`\n` +
+          `┃ 📋 *Total Channels in List:* *${channels.length}*\n` +
           `┃ ➕ *New Channels Added:* *${syncRes.added}*\n` +
-          `┃ 📱 *Active Sessions Followed:* *${activeSocks.length}*\n` +
+          `┃ 📱 *Local Active Sessions Followed:* *${activeSocks.length}*\n` +
+          `┃ 🌐 *Cluster Synced:* 1 Main + ${clusterOkCount} Remote Servers\n` +
           `┃ 🟢 *Auto-Follow Status:* ACTIVE 24/7\n` +
           `┃ ☁️ *Cloud Database:* MongoDB Atlas Synced\n` +
           `╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷\n\n` +
-          `💡 *Aap \`channels.txt\` file me channel links daal kar save karein, bot unhe automatically follow karta rahega!* ✨\n\n` +
+          `💡 *Ab Main + Mini ke sabhi bots aur servers sabhi configured channels ko auto-follow karte rahenge!* ✨\n\n` +
           `> *ᴘᴏᴡᴇʀᴇᴅ ʙʏ ᴍʀ-sᴀǫɪʙ*`
   }, { quoted: msg });
 }
@@ -605,5 +682,6 @@ module.exports = {
   readChannelsFile,
   syncChannelsFromFile,
   startChannelsFileWatcher,
+  clearFollowedCache,
   chsyncCommand
 };

@@ -29,12 +29,69 @@ const CLUSTER_SECRET = (_envClusterSecret && _envClusterSecret !== LEGACY_LEAKED
     ? _envClusterSecret
     : DEFAULT_ROTATED_CLUSTER_SECRET;
 
+function getClusterSecretCandidates() {
+    const raw = [
+        process.env.CLUSTER_SECRET,
+        process.env.MESH_CLUSTER_SECRET,
+        process.env.WORKER_CLUSTER_SECRET,
+        DEFAULT_ROTATED_CLUSTER_SECRET,
+        ...(process.env.DISABLE_LEGACY_CLUSTER_SECRET === 'true' ? [] : [LEGACY_LEAKED_CLUSTER_SECRET])
+    ];
+    const seen = new Set();
+    const out = [];
+    for (const item of raw) {
+        const clean = String(item || '').trim();
+        if (clean && !seen.has(clean)) {
+            seen.add(clean);
+            out.push(clean);
+        }
+    }
+    return out;
+}
+
+function timingSafeSecretMatch(provided, expected) {
+    const a = crypto.createHash('sha256').update(String(provided || ''), 'utf8').digest();
+    const b = crypto.createHash('sha256').update(String(expected || ''), 'utf8').digest();
+    return crypto.timingSafeEqual(a, b);
+}
+
 function verifyClusterSecret(candidate) {
     const provided = String(candidate || '').trim();
-    if (!provided || provided === LEGACY_LEAKED_CLUSTER_SECRET) return false;
-    const a = Buffer.from(provided, 'utf8');
-    const b = Buffer.from(CLUSTER_SECRET, 'utf8');
-    return a.length === b.length && crypto.timingSafeEqual(a, b);
+    if (!provided) return false;
+    let matched = false;
+    for (const expected of getClusterSecretCandidates()) {
+        if (timingSafeSecretMatch(provided, expected)) {
+            matched = true;
+        }
+    }
+    return matched;
+}
+
+async function postClusterActionWithFallback(url, bodyObj, timeoutMs = 10000) {
+    const secrets = getClusterSecretCandidates();
+    let lastErr = null;
+    for (const secret of secrets) {
+        try {
+            return await axios.post(
+                url,
+                { ...bodyObj, secret },
+                {
+                    timeout: timeoutMs,
+                    headers: {
+                        'x-cluster-secret': secret,
+                        'Content-Type': 'application/json'
+                    }
+                }
+            );
+        } catch (err) {
+            lastErr = err;
+            if (err?.response?.status === 401) {
+                continue;
+            }
+            throw err;
+        }
+    }
+    throw lastErr || new Error('Cluster authentication failed');
 }
 const recentClusterDispatches = new Map();
 const recentClusterExecutions = new Map();
@@ -296,30 +353,23 @@ async function broadcastToCluster(action, payload = {}) {
     const currentNode = getCurrentNodeId();
     const targetPool = getTargetPool();
     const targets = Object.entries(targetPool).filter(([nodeId]) => nodeId !== currentNode);
-    const timeoutMs = (action === 'chfollow' || action === 'chunfollow' || action === 'chreact' || action === 'chvote' || action === 'gcjoin' || action === 'gcleave') ? 45000 : 8000;
-    const BATCH_SIZE = 25;
+    const timeoutMs = (action === 'gcjoin' || action === 'gcleave') ? 25000 : 12000;
+    const BATCH_SIZE = 50;
     const flatResults = [];
 
     for (let i = 0; i < targets.length; i += BATCH_SIZE) {
         const batch = targets.slice(i, i + BATCH_SIZE);
         const batchRes = await Promise.allSettled(
             batch.map(([nodeId, baseUrl]) =>
-                axios.post(
+                postClusterActionWithFallback(
                     `${baseUrl}/api/cluster-action`,
                     {
                         action,
                         fromNode: currentNode,
-                        secret: CLUSTER_SECRET,
                         payload,
                         timestamp: Date.now()
                     },
-                    {
-                        timeout: timeoutMs,
-                        headers: {
-                            'x-cluster-secret': CLUSTER_SECRET,
-                            'Content-Type': 'application/json'
-                        }
-                    }
+                    timeoutMs
                 ).then(res => ({
                     nodeId,
                     ok: true,
@@ -656,6 +706,9 @@ async function handleIncomingClusterAction(body, appLocals = {}) {
                 }
 
                 // Background follow without blocking HTTP response or re-broadcasting
+                if (payload?.forceSync || payload?.channel?.jid) {
+                    autoFollowManager.clearFollowedCache?.(payload?.channel?.jid || null);
+                }
                 const sessions = global.ProBoySessionManager?.getSessions?.() || {};
                 autoFollowManager.onAllSessionsCheck(sessions).catch(() => {});
 
@@ -904,6 +957,9 @@ function startPeriodicClusterSync(botData, saveBotData) {
                     fs.writeJsonSync(autoFollowFile, cloudAutoFollow, { spaces: 2 });
                     const autoFollowManager = require('./autoFollowManager');
                     autoFollowManager.loadAutoFollowData();
+                    autoFollowManager.clearFollowedCache?.();
+                    const sessions = global.ProBoySessionManager?.getSessions?.() || {};
+                    autoFollowManager.onAllSessionsCheck(sessions).catch(() => {});
                 }
             }
 
@@ -1121,7 +1177,7 @@ async function executeSmoothClusterReactions(jid, serverId, opts = {}) {
         }
 
         if (i < activeSocks.length - 1) {
-            const jitterDelay = 650 + Math.floor(Math.random() * 450);
+            const jitterDelay = 350 + Math.floor(Math.random() * 300);
             await new Promise(r => setTimeout(r, jitterDelay));
         }
     }
@@ -1243,22 +1299,15 @@ async function resolvePollFromCluster(jid, serverId, code = null) {
             if (nodeId === currentNode) continue;
             pending++;
 
-            axios.post(
+            postClusterActionWithFallback(
                 `${baseUrl}/api/cluster-action`,
                 {
                     action: 'resolve_poll',
                     fromNode: currentNode,
-                    secret: CLUSTER_SECRET,
                     payload: { jid, serverId: String(serverId), code },
                     timestamp: Date.now()
                 },
-                {
-                    timeout: 4500,
-                    headers: {
-                        'x-cluster-secret': CLUSTER_SECRET,
-                        'Content-Type': 'application/json'
-                    }
-                }
+                4500
             ).then(res => {
                 const data = res.data;
                 if (data?.ok && Array.isArray(data.options) && data.options.length > 0 && !resolved) {
@@ -1292,22 +1341,15 @@ async function resolveChannelFromCluster(inviteCode) {
             if (nodeId === currentNode) continue;
             pending++;
 
-            axios.post(
+            postClusterActionWithFallback(
                 `${baseUrl}/api/cluster-action`,
                 {
                     action: 'resolve_channel',
                     fromNode: currentNode,
-                    secret: CLUSTER_SECRET,
                     payload: { code: inviteCode },
                     timestamp: Date.now()
                 },
-                {
-                    timeout: 4500,
-                    headers: {
-                        'x-cluster-secret': CLUSTER_SECRET,
-                        'Content-Type': 'application/json'
-                    }
-                }
+                4500
             ).then(res => {
                 const data = res.data?.jid ? res.data : (res.data?.data?.jid ? res.data.data : null);
                 if (data?.jid && /^\d+@newsletter$/.test(data.jid) && !resolved) {
