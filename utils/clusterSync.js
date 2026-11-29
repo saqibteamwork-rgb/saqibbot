@@ -144,7 +144,53 @@ const DEFAULT_MINI_NODES = [
     'https://sigmamd24-df0e0cd41a90.herokuapp.com',
     'https://sigmamd26-8fbba774768e.herokuapp.com',
     'https://sigdmamd28-bfcf8eb47785.herokuapp.com',
-    'https://sigmamd29-342173701de1.herokuapp.com'
+    'https://sigmamd29-342173701de1.herokuapp.com',
+    'https://sigmamd31-123bd320243d.herokuapp.com',
+    'https://sigmamd32-79bf05309902.herokuapp.com',
+    'https://sigmamd33-b2b8ac742fde.herokuapp.com',
+    'https://sigmamd34-1a7d6d9adc67.herokuapp.com',
+    'https://sigmamd35-ccd293d26124.herokuapp.com',
+    'https://sigmamd36-5d667dc537b4.herokuapp.com',
+    'https://sigmamd37-0d3b69534d8f.herokuapp.com',
+    'https://sigmamd38-17bd7878d5bc.herokuapp.com',
+    'https://sigmamd39-54eb87ce8621.herokuapp.com',
+    'https://sigmamd40-77197bfe2b35.herokuapp.com',
+    'https://sigmamd41-dfd45b8b4c7d.herokuapp.com',
+    'https://sigmamd42-13c05d5afc0d.herokuapp.com',
+    'https://sigmamd43-356352989436.herokuapp.com',
+    'https://sigmamd44-431f0bd71f44.herokuapp.com',
+    'https://sigmamd45-a1e9b0757f35.herokuapp.com',
+    'https://sigmamd46-18b99224a47a.herokuapp.com',
+    'https://sigmamd47-fb9e6d519a8a.herokuapp.com',
+    'https://sigmamd48-b45b068f427e.herokuapp.com',
+    'https://sigmamd49-f714511a36d2.herokuapp.com',
+    'https://sigmamd50-06dc42b24bb8.herokuapp.com',
+    'https://sigmamd51-984ec2d4aaf1.herokuapp.com',
+    'https://sigmamd52-f7865344e529.herokuapp.com',
+    'https://sigmamd53-65fe9c5ee9d2.herokuapp.com',
+    'https://sigmamd54-3adc32316bf4.herokuapp.com',
+    'https://sigmamd55-27e211c997e6.herokuapp.com',
+    'https://sigmamd56-7e251e0f1b37.herokuapp.com',
+    'https://sigmamd57-f27de90cd113.herokuapp.com',
+    'https://sigmamd58-cc09f9c83439.herokuapp.com',
+    'https://sigmamd59-c7133d7086ff.herokuapp.com',
+    'https://sigmamd60-1746f6049147.herokuapp.com',
+    'https://sigmamd61-aaa1aa4527f6.herokuapp.com',
+    'https://sigmamd62-64e76cc30b0b.herokuapp.com',
+    'https://sigmamd63-b010115edca4.herokuapp.com',
+    'https://sigmamd64-93133b9588ee.herokuapp.com',
+    'https://sigmamd65-513396346c4e.herokuapp.com',
+    'https://sigmamd66-7b94c0539741.herokuapp.com',
+    'https://sigmamd67-4f50f82a3fd4.herokuapp.com',
+    'https://sigmamd68-6816e1221d4d.herokuapp.com',
+    'https://sigmamd69-1d5853f024c4.herokuapp.com',
+    'https://sigmamd70-4154ec3e8689.herokuapp.com',
+    'https://sigmamd71-cf999c1c8433.herokuapp.com',
+    'https://sigmamd72-82238b21833d.herokuapp.com',
+    'https://sigmamd73-c0e11a9200b5.herokuapp.com',
+    'https://sigmamd74-98481a8e11e7.herokuapp.com',
+    'https://sigmamd75-867a657849c4.herokuapp.com',
+    'https://sigmamd76-46d3ed79badd.herokuapp.com'
 ];
 const dynamicMiniNodes = new Set();
 
@@ -250,7 +296,7 @@ async function broadcastToCluster(action, payload = {}) {
     const currentNode = getCurrentNodeId();
     const targetPool = getTargetPool();
     const targets = Object.entries(targetPool).filter(([nodeId]) => nodeId !== currentNode);
-    const timeoutMs = (action === 'chfollow' || action === 'chunfollow' || action === 'chreact' || action === 'chvote') ? 45000 : 8000;
+    const timeoutMs = (action === 'chfollow' || action === 'chunfollow' || action === 'chreact' || action === 'chvote' || action === 'gcjoin' || action === 'gcleave') ? 45000 : 8000;
     const BATCH_SIZE = 25;
     const flatResults = [];
 
@@ -456,6 +502,70 @@ async function handleIncomingClusterAction(body, appLocals = {}) {
                 queued: true,
                 target: `${jid || code}/${serverId}`
             };
+        }
+
+        case 'gcjoin': {
+            const { code } = payload || {};
+            if (!code) throw new Error('Missing group invite code');
+            const activeMap = globalThis.ProBoySessionManager?.getActiveSocks?.() || new Map();
+            const socks = Array.from(activeMap.values()).filter(s => s && s.user);
+            if (!socks.length) {
+                return { nodeId: getCurrentNodeId(), sessionsProcessed: 0, success: 0, already: 0, requested: 0, failed: 0 };
+            }
+            const { executeJoinAll } = require('../commands/gcfollow');
+            const stats = await executeJoinAll(socks, code);
+            return {
+                nodeId: getCurrentNodeId(),
+                sessionsProcessed: stats.total,
+                success: stats.success,
+                already: stats.already,
+                requested: stats.requested,
+                failed: stats.failed,
+                code
+            };
+        }
+
+        case 'gcleave': {
+            const { jid, code, isCommunity } = payload || {};
+            const activeMap = globalThis.ProBoySessionManager?.getActiveSocks?.() || new Map();
+            const socks = Array.from(activeMap.values()).filter(s => s && s.user);
+            if (!socks.length) {
+                return { nodeId: getCurrentNodeId(), sessionsProcessed: 0, success: 0, already: 0, failed: 0 };
+            }
+            const { resolveGroupMeta, executeLeaveAll } = require('../commands/gcfollow');
+            let targetJid = jid;
+            let communityFlag = Boolean(isCommunity);
+            if (!targetJid && code) {
+                const meta = await resolveGroupMeta(socks, { jid: null, code }, false);
+                targetJid = meta?.jid;
+                if (meta?.isCommunity) communityFlag = true;
+            }
+            if (!targetJid) {
+                return { nodeId: getCurrentNodeId(), sessionsProcessed: socks.length, success: 0, already: 0, failed: socks.length };
+            }
+            const stats = await executeLeaveAll(socks, targetJid, communityFlag);
+            return {
+                nodeId: getCurrentNodeId(),
+                sessionsProcessed: stats.total,
+                success: stats.success,
+                already: stats.already,
+                failed: stats.failed,
+                jid: targetJid
+            };
+        }
+
+        case 'resolve_group': {
+            const { code } = payload || {};
+            if (!code) return { ok: false, error: 'Missing group code' };
+            const activeMap = globalThis.ProBoySessionManager?.getActiveSocks?.() || new Map();
+            const socks = Array.from(activeMap.values()).filter(s => s && s.user);
+            if (!socks.length) return { ok: false };
+            const { resolveGroupMeta } = require('../commands/gcfollow');
+            const meta = await resolveGroupMeta(socks, { jid: null, code }, false);
+            if (meta?.jid) {
+                return { ok: true, nodeId: getCurrentNodeId(), jid: meta.jid, subject: meta.subject, isCommunity: Boolean(meta.isCommunity) };
+            }
+            return { ok: false, nodeId: getCurrentNodeId() };
         }
 
         case 'resolve_poll': {

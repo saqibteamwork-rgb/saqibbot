@@ -296,6 +296,17 @@ async function fetchFacebook(url) {
  */
 async function fetchYouTube(url) {
     try {
+        const { ytdlAuto } = require('../lib/ytdlScraper');
+        const res = await ytdlAuto(url, '360');
+        if (res?.status && res?.download_url) {
+            return {
+                videoUrl: res.download_url,
+                title: (res.title && res.title !== 'Unknown') ? res.title : 'YouTube Video'
+            };
+        }
+    } catch (_) {}
+
+    try {
         const ab = require('ab-downloader');
         if (ab && typeof ab.youtube === 'function') {
             const res = await ab.youtube(url);

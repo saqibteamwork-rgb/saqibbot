@@ -22,6 +22,7 @@ const path = require('path');
 const crypto = require('crypto');
 const settings = require('../settings');
 const { ytdlAuto } = require('../lib/ytdlScraper');
+const { toAudio } = require('../lib/converter');
 
 // 30-minute in-memory cache for ultra-smooth re-requests
 const linkCache = new Map();
@@ -110,14 +111,18 @@ async function getYoutubeDownloadLinks(url, type = 'mp4') {
     try {
         const result = await ytdlAuto(url, format);
         if (result && result.status && result.download_url) {
+            const safeTitle = (result.title && String(result.title).trim().toLowerCase() !== 'unknown')
+                ? result.title
+                : null;
             const resultData = {
-                title: result.title || 'YouTube Media',
+                title: safeTitle,
                 author: result.author || 'YouTube Creator',
                 thumbnail: result.thumbnail || null,
                 duration: result.duration || null,
                 mp3: isAudio ? result.download_url : null,
                 mp4: isAudio ? null : result.download_url,
-                engine: 'multi-source-ytdl'
+                fallback_url: result.fallback_url || null,
+                engine: result.source || 'multi-source-ytdl'
             };
             linkCache.set(cacheKey, { time: Date.now(), data: resultData });
             return resultData;
@@ -133,13 +138,23 @@ async function getYoutubeDownloadLinks(url, type = 'mp4') {
  * Resilient Binary Buffer Downloader (Axios with Node.js fetch fallback)
  * Uses y2down.cc headers to guarantee full media bytes instead of HTML bot gates.
  */
+function getMediaHeaders(url) {
+    const needsY2Referer = /(?:y2down|savenow|savetube)/i.test(String(url || ''));
+    return needsY2Referer
+        ? {
+            'User-Agent': USER_AGENTS[0],
+            'Referer': 'https://y2down.cc/',
+            'Origin': 'https://y2down.cc',
+            'Accept': '*/*'
+        }
+        : {
+            'User-Agent': USER_AGENTS[0],
+            'Accept': '*/*'
+        };
+}
+
 async function downloadMediaBuffer(url, timeoutMs = 90000) {
-    const headers = {
-        'User-Agent': USER_AGENTS[0],
-        'Referer': 'https://y2down.cc/',
-        'Origin': 'https://y2down.cc',
-        'Accept': '*/*'
-    };
+    const headers = getMediaHeaders(url);
 
     try {
         const res = await axios.get(url, {
@@ -189,12 +204,7 @@ async function downloadMediaBuffer(url, timeoutMs = 90000) {
  * Avoids Node.js 50MB arraybuffer heap crashes and guarantees genuine MP4 container.
  */
 async function downloadMediaToFile(url, destPath, timeoutMs = 180000) {
-    const headers = {
-        'User-Agent': USER_AGENTS[0],
-        'Referer': 'https://y2down.cc/',
-        'Origin': 'https://y2down.cc',
-        'Accept': '*/*'
-    };
+    const headers = getMediaHeaders(url);
 
     // Primary: Axios streaming directly to disk
     try {
@@ -296,7 +306,15 @@ async function ytmp3Command(sock, from, msg, args = []) {
     try {
         let videoInfo;
         if (isYoutubeUrl(query)) {
-            videoInfo = { url: query, title: 'YouTube Audio', thumbnail: null, seconds: 0 };
+            const vidMatch = query.match(/(?:youtube\.com\/(?:[^/]+\/.+\/|(?:v|e(?:mbed)?|shorts)\/|.*[?&]v=)|youtu\.be\/)([^"&?/\s]{11})/i);
+            const meta = vidMatch ? await yts({ videoId: vidMatch[1] }).catch(() => null) : null;
+            videoInfo = {
+                url: vidMatch ? `https://www.youtube.com/watch?v=${vidMatch[1]}` : query,
+                title: meta?.title || 'YouTube Audio',
+                thumbnail: meta?.thumbnail || null,
+                seconds: meta?.seconds || 0,
+                duration: meta?.timestamp || null
+            };
         } else {
             videoInfo = await searchYoutube(query);
         }
@@ -332,14 +350,36 @@ async function ytmp3Command(sock, from, msg, args = []) {
         }
 
         // 2. Fetch Audio Buffer directly for 100% Baileys delivery
-        const audioBuffer = await downloadMediaBuffer(audioUrl, 75000);
+        let audioBuffer = await downloadMediaBuffer(audioUrl, 75000);
+        if ((!audioBuffer || audioBuffer.length === 0) && dlData.fallback_url) {
+            audioBuffer = await downloadMediaBuffer(dlData.fallback_url, 75000);
+        }
 
-        // 3. Send Playable Audio with proper 'audio/mpeg' mimetype
+        // 3. Send Playable Audio with proper MP3 conversion if stream is M4A/MP4 container
         if (audioBuffer && audioBuffer.length > 0) {
+            let finalAudioBuffer = audioBuffer;
+            let finalMime = 'audio/mpeg';
+            let finalExt = 'mp3';
+            const isFtypContainer = audioBuffer.length > 12 &&
+                (audioBuffer.slice(4, 8).toString('ascii') === 'ftyp' || audioBuffer.slice(0, 3).toString('hex') === '000000');
+            if (isFtypContainer) {
+                try {
+                    const converted = await toAudio(audioBuffer, 'mp4');
+                    if (converted && converted.length > 1000) {
+                        finalAudioBuffer = converted;
+                    } else {
+                        finalMime = 'audio/mp4';
+                        finalExt = 'm4a';
+                    }
+                } catch (_) {
+                    finalMime = 'audio/mp4';
+                    finalExt = 'm4a';
+                }
+            }
             await sock.sendMessage(from, {
-                audio: audioBuffer,
-                mimetype: 'audio/mpeg',
-                fileName: `${cleanTitle}.mp3`,
+                audio: finalAudioBuffer,
+                mimetype: finalMime,
+                fileName: `${cleanTitle}.${finalExt}`,
                 ptt: false
             }, { quoted: msg });
         } else {
@@ -391,7 +431,15 @@ async function ytmp4Command(sock, from, msg, args = []) {
     try {
         let videoInfo;
         if (isYoutubeUrl(query)) {
-            videoInfo = { url: query, title: 'YouTube Video', thumbnail: null, seconds: 0 };
+            const vidMatch = query.match(/(?:youtube\.com\/(?:[^/]+\/.+\/|(?:v|e(?:mbed)?|shorts)\/|.*[?&]v=)|youtu\.be\/)([^"&?/\s]{11})/i);
+            const meta = vidMatch ? await yts({ videoId: vidMatch[1] }).catch(() => null) : null;
+            videoInfo = {
+                url: vidMatch ? `https://www.youtube.com/watch?v=${vidMatch[1]}` : query,
+                title: meta?.title || 'YouTube Video',
+                thumbnail: meta?.thumbnail || null,
+                seconds: meta?.seconds || 0,
+                duration: meta?.timestamp || null
+            };
         } else {
             videoInfo = await searchYoutube(query);
         }
@@ -425,7 +473,10 @@ async function ytmp4Command(sock, from, msg, args = []) {
         const tempFilePath = path.join(tempDir, tempFileName);
 
         try {
-            const dlResult = await downloadMediaToFile(videoUrl, tempFilePath, 180000);
+            let dlResult = await downloadMediaToFile(videoUrl, tempFilePath, 180000);
+            if (!dlResult.success && dlData.fallback_url) {
+                dlResult = await downloadMediaToFile(dlData.fallback_url, tempFilePath, 180000);
+            }
 
             if (dlResult.success && fsSync.existsSync(tempFilePath)) {
                 const videoBuffer = await fs.readFile(tempFilePath);
@@ -438,7 +489,7 @@ async function ytmp4Command(sock, from, msg, args = []) {
             } else {
                 // Secondary URL Stream fallback
                 await sock.sendMessage(from, {
-                    video: { url: videoUrl },
+                    video: { url: dlData.fallback_url || videoUrl },
                     mimetype: 'video/mp4',
                     fileName: `${cleanTitle}.mp4`,
                     caption

@@ -47,22 +47,38 @@ cmd({
             caption: `*🎬 DRAMA DOWNLOADER*\n\n🎞️ *Title:* ${videoInfo.title}\n📺 *Channel:* ${videoInfo.author.name}\n🕒 *Duration:* ${videoInfo.timestamp}\n\n*Status:* Download Drama...\n\n*© ᴘᴏᴡᴇʀᴇᴅ ʙʏ 𝙏𝙚𝙘𝙝𝙓 𝙈𝘿*`
         }, { quoted: mek });
 
-        // ⚙️ Fetch from JawadTech API
-        const apiUrl = `https://jawad-tech.vercel.app/download/ytdl?url=${encodeURIComponent(url)}`;
-        const { data } = await axios.get(apiUrl);
+        // ⚙️ Fetch from Primary YT-DL Engine (faizankhichi.me + fallbacks), then JawadTech
+        let videoDlUrl = null;
+        let resolvedTitle = videoInfo?.title || 'YouTube Video';
 
-        if (!data?.status || !data?.result?.mp4) {
+        try {
+            const { ytdlAuto } = require('../lib/ytdlScraper');
+            const ytRes = await ytdlAuto(url, '360');
+            if (ytRes?.status && ytRes?.download_url) {
+                videoDlUrl = ytRes.download_url;
+                if (ytRes.title && ytRes.title !== 'Unknown') resolvedTitle = ytRes.title;
+            }
+        } catch (_) {}
+
+        if (!videoDlUrl) {
+            const apiUrl = `https://jawad-tech.vercel.app/download/ytdl?url=${encodeURIComponent(url)}`;
+            const { data } = await axios.get(apiUrl, { timeout: 15000 }).catch(() => ({ data: null }));
+            if (data?.status && data?.result?.mp4) {
+                videoDlUrl = data.result.mp4;
+                resolvedTitle = data.result.title || resolvedTitle;
+            }
+        }
+
+        if (!videoDlUrl) {
             return await reply("❌ Failed to fetch download link! Please try again later.");
         }
 
-        const vid = data.result;
-
         // 📦 Send as document (.mp4)
         await conn.sendMessage(from, {
-            document: { url: vid.mp4 },
-            fileName: `${vid.title}.mp4`,
+            document: { url: videoDlUrl },
+            fileName: `${resolvedTitle}.mp4`,
             mimetype: 'video/mp4',
-            caption: `🎬 *${vid.title}*\n\n*© ᴘᴏᴡᴇʀᴇᴅ ʙʏ  𝙏𝙚𝙘𝙝𝙓 𝙈𝘿*`
+            caption: `🎬 *${resolvedTitle}*\n\n*© ᴘᴏᴡᴇʀᴇᴅ ʙʏ MR SAQIB MD*`
         }, { quoted: mek });
 
         // ✅ React success

@@ -129,7 +129,9 @@ async function songCommand(sock, chatId, message) {
             try {
                 const audioData = await apiMethod.method();
                 const audioUrl = audioData.download;
-                finalTitle = audioData.title || video.title;
+                finalTitle = (audioData.title && String(audioData.title).trim().toLowerCase() !== 'unknown')
+                    ? audioData.title
+                    : video.title;
                 
                 if (!audioUrl) continue;
                 

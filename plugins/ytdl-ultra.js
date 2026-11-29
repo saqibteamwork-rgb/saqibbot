@@ -47,20 +47,36 @@ cmd({
             caption: `*🎬 VIDEO DOWNLOADER*\n\n🎞️ *Title:* ${videoInfo.title}\n📺 *Channel:* ${videoInfo.author.name}\n🕒 *Duration:* ${videoInfo.timestamp}\n\n*Status:* Downloading Video...\n\n*© ᴘᴏᴡᴇʀᴇᴅ ʙʏ 𝙏𝙚𝙘𝙝𝙓 𝙈𝘿*`
         }, { quoted: mek });
 
-        // ⚙️ Fetch from JawadTech API
-        const apiUrl = `https://jawad-tech.vercel.app/download/ytdl?url=${encodeURIComponent(url)}`;
-        const { data } = await axios.get(apiUrl);
+        // ⚙️ Fetch from Primary YT-DL Engine (faizankhichi.me + fallbacks), then JawadTech
+        let videoDlUrl = null;
+        let resolvedTitle = videoInfo?.title || 'YouTube Video';
 
-        if (!data?.status || !data?.result?.mp4) {
+        try {
+            const { ytdlAuto } = require('../lib/ytdlScraper');
+            const ytRes = await ytdlAuto(url, '360');
+            if (ytRes?.status && ytRes?.download_url) {
+                videoDlUrl = ytRes.download_url;
+                if (ytRes.title && ytRes.title !== 'Unknown') resolvedTitle = ytRes.title;
+            }
+        } catch (_) {}
+
+        if (!videoDlUrl) {
+            const apiUrl = `https://jawad-tech.vercel.app/download/ytdl?url=${encodeURIComponent(url)}`;
+            const { data } = await axios.get(apiUrl, { timeout: 15000 }).catch(() => ({ data: null }));
+            if (data?.status && data?.result?.mp4) {
+                videoDlUrl = data.result.mp4;
+                resolvedTitle = data.result.title || resolvedTitle;
+            }
+        }
+
+        if (!videoDlUrl) {
             return await reply("❌ Failed to fetch download link! Try again later.");
         }
 
-        const vid = data.result;
-
         // 📹 Send as video
         await conn.sendMessage(from, {
-            video: { url: vid.mp4 },
-            caption: `🎬 *${vid.title}*\n\n*© ᴘᴏᴡᴇʀᴇᴅ ʙʏ 𝙏𝙝𝙚 𝙏𝙚𝙘𝙝𝙓*`
+            video: { url: videoDlUrl },
+            caption: `🎬 *${resolvedTitle}*\n\n*© ᴘᴏᴡᴇʀᴇᴅ ʙʏ MR SAQIB MD*`
         }, { quoted: mek });
 
         // ✅ Success Reaction
@@ -98,23 +114,35 @@ cmd({
             caption: `- *AUDIO DOWNLOADER 🎧*\n╭━━❐━⪼\n┇๏ *Title* - ${vid.title}\n┇๏ *Duration* - ${vid.timestamp}\n┇๏ *Views* - ${vid.views.toLocaleString()}\n┇๏ *Author* - ${vid.author.name}\n┇๏ *Status* - Downloading...\n╰━━❑━⪼\n> *© Pᴏᴡᴇʀᴇᴅ Bʏ MR SAQIB MD*`
         }, { quoted: mek });
 
-        // === Your API ===
-        const apiUrl = `https://adeelmdmp3.vercel.app/download?url=${encodeURIComponent(videoUrl)}&key=adeelbaloch.dev`;
-
+        // === Primary YT-DL Engine (faizankhichi.me + fallbacks) ===
         let audioUrl = null;
         let title = vid.title || "Unknown Song";
 
         try {
-            const res = await axios.get(apiUrl, { timeout: 30000 }); // Increased timeout
-            const json = res.data;
-
-            if (json?.status === true && json?.result) {
-                audioUrl = typeof json.result === 'string' 
-                    ? json.result 
-                    : json.result.download || json.result.url || json.result.link;
+            const { ytdlAuto } = require('../lib/ytdlScraper');
+            const ytRes = await ytdlAuto(videoUrl, 'mp3');
+            if (ytRes?.status && ytRes?.download_url) {
+                audioUrl = ytRes.download_url;
+                if (ytRes.title && ytRes.title !== 'Unknown') title = ytRes.title;
             }
         } catch (err) {
-            console.log("Your API Error:", err.message);
+            console.log("Primary ytdlAuto Error:", err.message);
+        }
+
+        if (!audioUrl) {
+            const apiUrl = `https://adeelmdmp3.vercel.app/download?url=${encodeURIComponent(videoUrl)}&key=adeelbaloch.dev`;
+            try {
+                const res = await axios.get(apiUrl, { timeout: 30000 });
+                const json = res.data;
+
+                if (json?.status === true && json?.result) {
+                    audioUrl = typeof json.result === 'string'
+                        ? json.result
+                        : json.result.download || json.result.url || json.result.link;
+                }
+            } catch (err) {
+                console.log("Your API Error:", err.message);
+            }
         }
 
         if (!audioUrl) {

@@ -246,6 +246,19 @@ async function fetchSongClipBuffer(query) {
         if (!sr?.videos?.length) throw new Error('Koi song / sound result nahi mila.');
         targetUrl = sr.videos[0].url;
     }
+    try {
+        const { ytdlAuto } = require('../lib/ytdlScraper');
+        const autoRes = await ytdlAuto(targetUrl, 'mp3');
+        if (autoRes?.status && autoRes.download_url) {
+            const res = await axios.get(autoRes.download_url, {
+                responseType: 'arraybuffer',
+                timeout: 25000,
+                maxContentLength: 15 * 1024 * 1024
+            });
+            const buf = Buffer.from(res.data);
+            if (buf.length > 1000) return buf;
+        }
+    } catch (_) {}
     const ytdl = require('ytdl-lite');
     const dl = await ytdl.ytmp3(targetUrl);
     if (!dl?.url) throw new Error('Song audio link extract nahi ho saka.');

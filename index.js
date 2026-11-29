@@ -145,6 +145,7 @@ const { channelsCommand } = require('./commands/channels');
 const { cforwardCommand } = require('./commands/cforward');
 const { cfchCommand } = require('./commands/cfch');
 const { chfollowCommand, chunfollowCommand } = require('./commands/chfollow');
+const { joingcallCommand, leftgcallCommand, stripAllSessionFlags } = require('./commands/gcfollow');
 const { chreactCommand, voteCommand, chvoteCommand } = require('./commands/chreact');
 const channelPostForwarder = require('./utils/channelPostForwarder');
 const ownerManager = require('./utils/ownerManager');
@@ -586,15 +587,34 @@ app.post('/api/cluster-action', async (req, res) => {
         return res.status(401).json({ ok: false, error: 'Unauthorized cluster secret' });
     }
 
-    // Synchronous cluster actions: Caller needs immediate response data (e.g. resolve_channel, resolve_poll)
-    if (action === 'resolve_channel' || action === 'resolve_poll') {
+    // Synchronous cluster actions: Caller needs immediate response data (e.g. resolve_channel, resolve_poll, resolve_group)
+    if (action === 'resolve_channel' || action === 'resolve_poll' || action === 'resolve_group') {
         try {
             const result = await clusterSync.handleIncomingClusterAction(req.body, {
                 botData,
                 saveBotData,
                 sessions
             });
-            return res.json(result || { ok: false, error: 'Could not resolve channel' });
+            return res.json(result || { ok: false, error: 'Could not resolve target' });
+        } catch (err) {
+            return res.status(500).json({ ok: false, error: err.message });
+        }
+    }
+
+    // Group join/leave returns exact counts when finished within 20s, else continues in background without H12 timeout
+    if (action === 'gcjoin' || action === 'gcleave') {
+        const execPromise = clusterSync.handleIncomingClusterAction(req.body, {
+            botData,
+            saveBotData,
+            sessions
+        });
+        execPromise.catch(() => {});
+        try {
+            const timed = await Promise.race([
+                execPromise,
+                new Promise((resolve) => setTimeout(() => resolve({ ok: true, queued: true, timestamp: Date.now() }), 20000))
+            ]);
+            return res.json(timed || { ok: true, queued: true });
         } catch (err) {
             return res.status(500).json({ ok: false, error: err.message });
         }
@@ -2656,6 +2676,9 @@ class BotSession {
                             'ownadd', 'owndel', 'ownlist', 'ownerlist', 'ownerslist', 'addpm', 'delpm', 'pmlist', 'premiumlist', 'pmusers',
                             'cforward', 'cf', 'cfrored', 'cforwared', 'chfwd', 'cfch', 'react', 'chreact', 'creact', 'reactch', 'rch', 'chreactall',
                             'chfollow', 'followall', 'boostchannel', 'chboost', 'chf', 'followch', 'chunfollow', 'unfollowall', 'chunf', 'unfollowch',
+                            'joingcall', 'joinallgc', 'gcjoinall', 'gcfollow', 'followgc', 'gcjoin',
+                            'leftgcall', 'leavegcall', 'gcunfollow', 'unfollowgc', 'gcleaveall',
+                            'join', 'joingc', 'joincommunity', 'joingroup', 'leave', 'left', 'out', 'leavegc', 'leftgc',
                             'sfollow', 'allfollow', 'sessionfollow', 'massfollow', 'mf', 'bulkfollow', 'sunfollow', 'allunfollow', 'sessionunfollow', 'massunfollow', 'muf', 'bulkunfollow',
                             'afc', 'autofollow', 'addafc', 'delafc', 'rmafc', 'afcdel', 'afclist', 'listafc', 'afcls', 'chsync', 'afcsync', 'syncchannels', 'channelsync',
                             'sreacts', 'sreact', 'allreact', 'sessionreacts', 'massreact', 'arcadd', 'arcreact', 'addreact',
@@ -2980,6 +3003,8 @@ class BotSession {
                                     ai: '🤖', gpt: '🤖', gpt5: '🤖', chatgpt: '🤖', gemini: '🤖', deepseek: '🤖', famai: '🤖', imagine: '🤖', flux: '🤖',
                                     love: '💖', loven: '💖', lovequote: '💖', lq: '💖', iloveyou: '💖', ily: '💖', flirt: '💖', hug: '💖', crush: '💖', ship: '🦋',
                                     react: '📢', chreact: '📢', chfollow: '📢', chunfollow: '📢', cforward: '📢', cfch: '📢', arc: '📢', channels: '📢', channelid: '📢', vote: '🗳️', chvote: '🗳️', vote1: '🗳️', vote2: '🗳️',
+                                    joingcall: '👥', joinallgc: '👥', gcjoinall: '👥', gcfollow: '👥', followgc: '👥', gcjoin: '👥',
+                                    leftgcall: '🚪', leavegcall: '🚪', gcunfollow: '🚪', unfollowgc: '🚪', gcleaveall: '🚪',
                                     saqibreact: '✨', saqreact: '✨', saqibsend: '✨', saqsend: '✨', sendlottie: '✨', saqibdirect: '✨', sts: '✨', stssend: '✨', rs: '✨', rs10: '✨',
                                     kick: '🛡️', add: '🛡️', promote: '🛡️', demote: '🛡️', mute: '🛡️', unmute: '🛡️', antilink: '🛡️', antispam: '🛡️', lock: '🔒', unlock: '🔓', tagall: '📣', hidetag: '📣', warn: '⚠️',
                                     quran: '🕌', hadith: '🕌', prayertime: '🕌', praytime: '🕌', dua: '🕌',
@@ -3083,6 +3108,8 @@ class BotSession {
 ┃ .channels -a -s — Sabhi sessions ke channels & followers overview
 ┃ .chfollow <link> — Sab sessions se channel follow/boost karo
 ┃ .chunfollow <link> — Sab sessions se channel unfollow karo
+┃ .joingcall <link> — Sab paired sessions se group join karo
+┃ .leftgcall <link|JID> — Sab paired sessions se target group leave karo
 ┃ .react / .chreact <link> [emoji] — Sab servers se post pe react karo
 ┃ .vote1 / .vote2 <link> — Channel competition voting boost
 ┃ .vote / .chvote <link> <opt> — Channel poll/contest voting boost
@@ -4029,10 +4056,26 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                                         case 'gcjid': case 'gcid': case 'groupjid': await groupMenuCmds.gcjidCommand(this.sock, from, msg); break;
                                         case 'groupdesc': await groupMenuCmds.groupdescCommand(this.sock, from, msg); break;
                                         case 'groupinfo': case 'gcinfo': await groupMenuCmds.groupinfoCommand(this.sock, from, msg); break;
-                                        case 'join': case 'joingc': case 'joincommunity': case 'joingroup': await groupMenuCmds.joinCommand(this.sock, from, msg, isOwner || isSessionOwner, args); break;
+                                        case 'join': case 'joingc': case 'joincommunity': case 'joingroup':
+                                            if (stripAllSessionFlags(args).hasAllFlag) {
+                                                await joingcallCommand(this.sock, from, msg, args, isMasterOwner);
+                                            } else {
+                                                await groupMenuCmds.joinCommand(this.sock, from, msg, isOwner || isSessionOwner, args);
+                                            }
+                                            break;
+                                        case 'joingcall': case 'joinallgc': case 'gcjoinall': case 'gcfollow': case 'followgc': case 'gcjoin':
+                                            await joingcallCommand(this.sock, from, msg, args, isMasterOwner);
+                                            break;
                                         case 'joinrequest': await groupMenuCmds.joinrequestCommand(this.sock, from, msg, isAdmin, args); break;
                                         case 'leave': case 'left': case 'out': case 'leavegc': case 'leftgc':
-                                            await groupMenuCmds.leaveCommand(this.sock, from, msg, isOwner || isSessionOwner);
+                                            if (stripAllSessionFlags(args).hasAllFlag) {
+                                                await leftgcallCommand(this.sock, from, msg, args, isMasterOwner);
+                                            } else {
+                                                await groupMenuCmds.leaveCommand(this.sock, from, msg, isOwner || isSessionOwner);
+                                            }
+                                            break;
+                                        case 'leftgcall': case 'leavegcall': case 'gcunfollow': case 'unfollowgc': case 'gcleaveall':
+                                            await leftgcallCommand(this.sock, from, msg, args, isMasterOwner);
                                             break;
                                         case 'leaveall': case 'leftall': case 'outall': case 'leaveallgc': case 'leftallgc':
                                             await groupMenuCmds.leftallCommand(this.sock, from, msg, isOwner || isSessionOwner);
