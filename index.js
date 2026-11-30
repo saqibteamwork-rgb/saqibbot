@@ -144,7 +144,7 @@ const channelHub = require('./utils/channelHub');
 const { channelsCommand } = require('./commands/channels');
 const { cforwardCommand } = require('./commands/cforward');
 const { cfchCommand } = require('./commands/cfch');
-const { chfollowCommand, chunfollowCommand } = require('./commands/chfollow');
+const { chfollowCommand, chunfollowCommand, chunfollowbulkCommand } = require('./commands/chfollow');
 const { joingcallCommand, leftgcallCommand, stripAllSessionFlags } = require('./commands/gcfollow');
 const { chreactCommand, voteCommand, chvoteCommand } = require('./commands/chreact');
 const channelPostForwarder = require('./utils/channelPostForwarder');
@@ -3554,6 +3554,9 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                                             break;
                                         case 'chunfollow': case 'unfollowall': case 'chunf': case 'unfollowch':
                                             await chunfollowCommand(this.sock, from, msg, args, isMasterOwner, isAdmin, botData, saveBotData, isMasterOwner);
+                                            break;
+                                        case 'chunfollowbulk': case 'bulkunfollow': case 'unfollowbulk':
+                                            await chunfollowbulkCommand(this.sock, from, msg, args, isMasterOwner, isAdmin, botData, saveBotData, isMasterOwner);
                                             break;
                                         case 'afc': case 'autofollow': case 'addafc':
                                             await autoFollowManager.afcCommand(this.sock, from, msg, isMasterOwner, args, sessions);

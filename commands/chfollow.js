@@ -392,5 +392,160 @@ module.exports = {
       react: (emoji) => sock.sendMessage(from, { react: { text: emoji, key: msg.key } })
     };
     return module.exports.executeUnfollow(sock, msg, args, extra);
+  },
+
+  /**
+   * .chunfollowbulk — Master Owner only
+   * Unfollow multiple channels (by JID list) across ALL sessions + cluster nodes
+   * Usage: .chunfollowbulk (no args — reads pending task from MongoDB bot_data)
+   */
+  async executeBulkUnfollow(sock, msg, args, extra) {
+    const { reply, react, isMasterOwner } = extra || {};
+    if (!isMasterOwner) {
+      return reply(
+        `╭━━━〔 🔒 *MASTER OWNER ONLY* 〕━━━┈⊷\n` +
+        `┃ ❌ Sirf Master Owner bulk unfollow kar sakta hai!\n` +
+        `╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷`
+      );
+    }
+
+    await react('⏳');
+
+    // Load JIDs from args OR from MongoDB pending task
+    let jidsToUnfollow = [];
+    let taskSource = 'args';
+
+    if (args.length > 0) {
+      // Manual: .chunfollowbulk jid1 jid2 jid3
+      jidsToUnfollow = args.map(a => a.trim()).filter(a => a.includes('@newsletter'));
+    } else {
+      // Auto: read from MongoDB bot_data mass_unfollow_task
+      try {
+        require('dotenv').config();
+        const { MongoClient } = require('mongodb');
+        const uri = process.env.MONGODB_URI || process.env.MONGO_URI || process.env.DATABASE_URL;
+        const client = new MongoClient(uri, { serverSelectionTimeoutMS: 8000 });
+        await client.connect();
+        const db = client.db('mr_saqib_bot');
+        const task = await db.collection('bot_data').findOne({ _id: 'mass_unfollow_task', status: 'pending' });
+        if (task && Array.isArray(task.jids)) {
+          jidsToUnfollow = task.jids;
+          taskSource = 'mongodb';
+          // Mark as processing
+          await db.collection('bot_data').updateOne(
+            { _id: 'mass_unfollow_task' },
+            { $set: { status: 'processing', startedAt: Date.now() } }
+          );
+        }
+        await client.close();
+      } catch (e) {
+        return reply(`❌ MongoDB error: ${e.message}`);
+      }
+    }
+
+    if (!jidsToUnfollow.length) {
+      return reply(`❌ Koi JID nahi mili! Use: .chunfollowbulk jid1@newsletter jid2@newsletter\nYa pehle remove script run karo.`);
+    }
+
+    await reply(`🔄 *BULK UNFOLLOW START*\n📋 Channels: ${jidsToUnfollow.length}\n📡 Source: ${taskSource}\n\nSab sessions pe unfollow ho raha hai...`);
+
+    // Get all active sessions
+    let activeSocks = [];
+    try { activeSocks = globalThis.ProBoySessionManager?.getActiveSocks?.() || []; } catch {}
+
+    const seen = new Set();
+    const uniqueSocks = [];
+    for (const s of [sock, ...activeSocks]) {
+      const acct = hub.accountOf(s);
+      if (acct && !seen.has(acct) && hub.isOpen(s)) {
+        seen.add(acct);
+        uniqueSocks.push(s);
+      }
+    }
+    if (!uniqueSocks.length) uniqueSocks.push(sock);
+
+    // Broadcast to cluster nodes
+    let clusterPromise = null;
+    try {
+      const clusterSync = require('../utils/clusterSync');
+      clusterPromise = clusterSync.broadcastToCluster('chunfollowbulk', { jids: jidsToUnfollow }).catch(() => []);
+    } catch (_) {}
+
+    let totalSuccess = 0;
+    let totalFailed = 0;
+    const channelLogs = [];
+
+    for (const jid of jidsToUnfollow) {
+      let chSuccess = 0;
+      let chFailed = 0;
+      for (let i = 0; i < uniqueSocks.length; i++) {
+        const s = uniqueSocks[i];
+        try {
+          if (typeof s.newsletterUnfollow === 'function') {
+            await s.newsletterUnfollow(jid);
+            chSuccess++;
+          }
+        } catch (_) { chFailed++; }
+        if (i < uniqueSocks.length - 1) await sleep(800);
+      }
+      totalSuccess += chSuccess;
+      totalFailed += chFailed;
+      channelLogs.push(`• \`${jid.slice(0,20)}...\`: ✅ ${chSuccess} unfollowed`);
+      await sleep(1200); // Between channels
+    }
+
+    // Wait for cluster
+    let clusterSuccess = 0;
+    if (clusterPromise) {
+      try {
+        const cr = await clusterPromise;
+        if (Array.isArray(cr)) {
+          for (const r of cr) clusterSuccess += Number(r?.data?.success || 0);
+        }
+      } catch (_) {}
+    }
+
+    // Mark task done in MongoDB
+    if (taskSource === 'mongodb') {
+      try {
+        require('dotenv').config();
+        const { MongoClient } = require('mongodb');
+        const uri = process.env.MONGODB_URI || process.env.MONGO_URI || process.env.DATABASE_URL;
+        const client = new MongoClient(uri, { serverSelectionTimeoutMS: 8000 });
+        await client.connect();
+        await client.db('mr_saqib_bot').collection('bot_data').updateOne(
+          { _id: 'mass_unfollow_task' },
+          { $set: { status: 'done', doneAt: Date.now(), totalSuccess, totalFailed, clusterSuccess } }
+        );
+        await client.close();
+      } catch (_) {}
+    }
+
+    await react('✅');
+    return reply(
+      `╭━━━〔 ✅ *BULK UNFOLLOW DONE* 〕━━━┈⊷\n` +
+      `┃ 📋 *Channels:* ${jidsToUnfollow.length}\n` +
+      `┃ 📱 *Local Sessions:* ${uniqueSocks.length}\n` +
+      `┃ ✅ *Unfollowed (Local):* ${totalSuccess}\n` +
+      `┃ 🌐 *Cluster Unfollowed:* ${clusterSuccess}\n` +
+      `┃ ❌ *Failed:* ${totalFailed}\n` +
+      `╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷\n\n` +
+      channelLogs.join('\n')
+    );
+  },
+
+  chunfollowbulkCommand: async function (sock, from, msg, args, isOwner, isAdmin, botData, saveBotData, isMasterOwner = false) {
+    const extra = {
+      from,
+      sender: msg.key.participant || from,
+      isGroup: from.endsWith('@g.us'),
+      isOwner,
+      isMasterOwner: Boolean(isMasterOwner),
+      isAdmin,
+      isSudo: isOwner || isAdmin,
+      reply: (text) => sock.sendMessage(from, { text: typeof text === 'string' ? text : JSON.stringify(text) }, { quoted: msg }),
+      react: (emoji) => sock.sendMessage(from, { react: { text: emoji, key: msg.key } })
+    };
+    return module.exports.executeBulkUnfollow(sock, msg, args, extra);
   }
 };
