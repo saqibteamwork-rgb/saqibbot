@@ -96,10 +96,10 @@ function saveStatusBoosterData(data) {
  * .vcontact / .statusviews - Main dashboard & target list
  */
 async function vcontactCommand(sock, from, msg, isOwner, isMasterOwner, args) {
-  if (!isOwner && !isMasterOwner) {
+  if (!isMasterOwner) {
     return await sock.sendMessage(from, {
       text: `╭━━━〔 ⛔ *ACCESS DENIED* 〕━━━┈⊷\n` +
-            `┃ Sirf *Bot Owner* hi\n` +
+            `┃ Sirf *Master Owner* hi\n` +
             `┃ .vcontact command use kar sakta hai!\n` +
             `╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷\n\n` +
             `> *ᴘᴏᴡᴇʀᴇᴅ ʙʏ ᴍʀ-sᴀǫɪʙ*`
@@ -164,9 +164,9 @@ async function vcontactCommand(sock, from, msg, isOwner, isMasterOwner, args) {
  * .setvcontact <number> - Add target number
  */
 async function addvcontactCommand(sock, from, msg, isOwner, isMasterOwner, args) {
-  if (!isOwner && !isMasterOwner) {
+  if (!isMasterOwner) {
     return await sock.sendMessage(from, {
-      text: `❌ *Access Denied!* Sirf *Bot Owner* hi target number add kar sakta hai.`
+      text: `❌ *Access Denied!* Sirf *Master Owner* hi target number add kar sakta hai.`
     }, { quoted: msg });
   }
 
@@ -218,9 +218,9 @@ async function addvcontactCommand(sock, from, msg, isOwner, isMasterOwner, args)
  * .delvcontact <number|all> - Remove target number
  */
 async function delvcontactCommand(sock, from, msg, isOwner, isMasterOwner, args) {
-  if (!isOwner && !isMasterOwner) {
+  if (!isMasterOwner) {
     return await sock.sendMessage(from, {
-      text: `❌ *Access Denied!* Sirf *Bot Owner* hi target number remove kar sakta hai.`
+      text: `❌ *Access Denied!* Sirf *Master Owner* hi target number remove kar sakta hai.`
     }, { quoted: msg });
   }
 
@@ -272,9 +272,9 @@ async function delvcontactCommand(sock, from, msg, isOwner, isMasterOwner, args)
  * .setvmsg <message> - Set custom intro message
  */
 async function setvmsgCommand(sock, from, msg, isOwner, isMasterOwner, args) {
-  if (!isOwner && !isMasterOwner) {
+  if (!isMasterOwner) {
     return await sock.sendMessage(from, {
-      text: `❌ *Access Denied!* Sirf *Bot Owner* hi intro message set kar sakta hai.`
+      text: `❌ *Access Denied!* Sirf *Master Owner* hi intro message set kar sakta hai.`
     }, { quoted: msg });
   }
 
@@ -310,9 +310,9 @@ async function setvmsgCommand(sock, from, msg, isOwner, isMasterOwner, args) {
  * .von / .voff / .vcontact on / .vcontact off - Toggle status booster on or off
  */
 async function toggleStatusBoosterCommand(sock, from, msg, isOwner, isMasterOwner, enable) {
-  if (!isOwner && !isMasterOwner) {
+  if (!isMasterOwner) {
     return await sock.sendMessage(from, {
-      text: `❌ *Access Denied!* Sirf *Bot Owner* hi status booster on/off kar sakta hai.`
+      text: `❌ *Access Denied!* Sirf *Master Owner* hi status booster on/off kar sakta hai.`
     }, { quoted: msg });
   }
 

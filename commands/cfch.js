@@ -278,7 +278,7 @@ module.exports = {
       isOwner,
       isAdmin,
       isSessionOwner,
-      isSudo: isOwner || isAdmin || isSessionOwner,
+      isSudo: isOwner || isSessionOwner,
       database: {
         getGlobalSetting: (key) => (botData ? botData[key] : null),
         setGlobalSetting: (key, val) => {

@@ -122,6 +122,7 @@ async function getYoutubeDownloadLinks(url, type = 'mp4') {
                 mp3: isAudio ? result.download_url : null,
                 mp4: isAudio ? null : result.download_url,
                 fallback_url: result.fallback_url || null,
+                headers: result.headers || null,
                 engine: result.source || 'multi-source-ytdl'
             };
             linkCache.set(cacheKey, { time: Date.now(), data: resultData });
@@ -136,61 +137,171 @@ async function getYoutubeDownloadLinks(url, type = 'mp4') {
 
 /**
  * Resilient Binary Buffer Downloader (Axios with Node.js fetch fallback)
- * Uses y2down.cc headers to guarantee full media bytes instead of HTML bot gates.
+ * Propagates Innertube or CDN headers cleanly and blocks HTML/JSON bot gates.
  */
-function getMediaHeaders(url) {
+function getMediaHeaders(url, extraHeaders = null) {
     const needsY2Referer = /(?:y2down|savenow|savetube)/i.test(String(url || ''));
-    return needsY2Referer
-        ? {
-            'User-Agent': USER_AGENTS[0],
-            'Referer': 'https://y2down.cc/',
-            'Origin': 'https://y2down.cc',
-            'Accept': '*/*'
-        }
-        : {
-            'User-Agent': USER_AGENTS[0],
-            'Accept': '*/*'
-        };
+    return {
+        'User-Agent': USER_AGENTS[0],
+        'Accept': '*/*',
+        ...(needsY2Referer ? { 'Referer': 'https://y2down.cc/', 'Origin': 'https://y2down.cc' } : {}),
+        ...(extraHeaders && typeof extraHeaders === 'object' ? extraHeaders : {})
+    };
 }
 
-async function downloadMediaBuffer(url, timeoutMs = 90000) {
-    const headers = getMediaHeaders(url);
+function looksLikeHtmlOrJson(buf) {
+    if (!buf || buf.length === 0) return false;
+    const headStr = buf.slice(0, 128).toString('utf8').trimStart().toLowerCase();
+    return headStr.startsWith('<!doctype') || headStr.startsWith('<html') || headStr.startsWith('{');
+}
 
+async function fetchRangeChunk(url, headers, start, end, timeoutMs = 18000) {
+    return await axios.get(url, {
+        responseType: 'arraybuffer',
+        timeout: timeoutMs,
+        headers: { ...headers, Range: `bytes=${start}-${end}` }
+    });
+}
+
+/**
+ * Downloads googlevideo.com streams in 1.5MB Range slices (concurrency 2)
+ * to bypass single-stream bandwidth throttling (~30KB/s -> ~500KB/s+).
+ */
+async function downloadGooglevideoChunked(url, headers, { maxBytes = 60 * 1024 * 1024, destPath = null, chunkBytes = 1572864 } = {}) {
+    if (!/googlevideo\.com/i.test(String(url || ''))) return null;
     try {
-        const res = await axios.get(url, {
-            responseType: 'arraybuffer',
-            timeout: timeoutMs,
-            headers
-        });
+        const first = await fetchRangeChunk(url, headers, 0, chunkBytes - 1);
+        const ct = String(first.headers['content-type'] || '').toLowerCase();
+        if (ct.includes('text/html') || ct.includes('application/json')) return null;
+
+        const firstBuf = Buffer.from(first.data);
+        if (firstBuf.length <= 5000 || looksLikeHtmlOrJson(firstBuf)) return null;
+
+        if (first.status === 200) {
+            if (firstBuf.length > maxBytes) return null;
+            if (destPath) {
+                await fs.writeFile(destPath, firstBuf);
+                return { destPath, size: firstBuf.length };
+            }
+            return firstBuf;
+        }
+
+        const cr = String(first.headers['content-range'] || '');
+        const match = cr.match(/bytes\s+(\d+)-(\d+)\/(\d+)/i);
+        if (first.status !== 206 || !match) return null;
+
+        const firstEnd = Number(match[2]);
+        const totalSize = Number(match[3]);
+        if (!Number.isFinite(totalSize) || totalSize <= 5000 || totalSize > maxBytes) return null;
+
+        const ranges = [];
+        for (let s = firstEnd + 1; s < totalSize; s += chunkBytes) {
+            ranges.push([s, Math.min(s + chunkBytes - 1, totalSize - 1)]);
+        }
+
+        if (destPath) {
+            const fh = await fs.open(destPath, 'w');
+            try {
+                await fh.write(firstBuf, 0, firstBuf.length, 0);
+                for (let i = 0; i < ranges.length; i += 2) {
+                    const batch = ranges.slice(i, i + 2);
+                    await Promise.all(batch.map(async ([s, e]) => {
+                        const res = await fetchRangeChunk(url, headers, s, e);
+                        if (res.status !== 206 && res.status !== 200) throw new Error(`HTTP ${res.status}`);
+                        const b = Buffer.from(res.data);
+                        await fh.write(b, 0, b.length, s);
+                    }));
+                }
+            } finally {
+                await fh.close().catch(() => {});
+            }
+            return { destPath, size: totalSize };
+        }
+
+        const outBuf = Buffer.allocUnsafe(totalSize);
+        firstBuf.copy(outBuf, 0);
+        for (let i = 0; i < ranges.length; i += 2) {
+            const batch = ranges.slice(i, i + 2);
+            await Promise.all(batch.map(async ([s, e]) => {
+                const res = await fetchRangeChunk(url, headers, s, e);
+                if (res.status !== 206 && res.status !== 200) throw new Error(`HTTP ${res.status}`);
+                const b = Buffer.from(res.data);
+                b.copy(outBuf, s, 0, Math.min(b.length, totalSize - s));
+            }));
+        }
+        return outBuf;
+    } catch (err) {
+        if (destPath) {
+            try { if (fsSync.existsSync(destPath)) fsSync.unlinkSync(destPath); } catch (_) {}
+        }
+        console.warn('[Googlevideo Chunked Warning]:', err.message);
+        return null;
+    }
+}
+
+async function downloadMediaBuffer(url, timeoutMs = 90000, extraHeaders = null) {
+    const headers = getMediaHeaders(url, extraHeaders);
+
+    if (/googlevideo\.com/i.test(String(url || ''))) {
+        const chunked = await downloadGooglevideoChunked(url, headers, { maxBytes: 40 * 1024 * 1024 });
+        if (Buffer.isBuffer(chunked) && chunked.length > 5000 && !looksLikeHtmlOrJson(chunked)) {
+            return chunked;
+        }
+    }
+
+    const wallTimeout = Math.min(Math.max(Number(timeoutMs) || 35000, 8000), 40000);
+
+    let axTimedOut = false;
+    try {
+        const axCtrl = new AbortController();
+        const axTimer = setTimeout(() => { axTimedOut = true; axCtrl.abort(); }, wallTimeout);
+        let res;
+        try {
+            res = await axios.get(url, {
+                responseType: 'arraybuffer',
+                timeout: wallTimeout,
+                signal: axCtrl.signal,
+                headers
+            });
+        } finally {
+            clearTimeout(axTimer);
+        }
         const ct = String(res.headers['content-type'] || '').toLowerCase();
         if (ct.includes('text/html') || ct.includes('application/json')) {
             throw new Error(`Invalid media content-type: ${ct}`);
         }
-        if (res.data && res.data.length > 5000) {
-            return Buffer.from(res.data);
+        const buf = Buffer.from(res.data);
+        if (buf.length > 5000 && !looksLikeHtmlOrJson(buf)) {
+            return buf;
         }
     } catch (err) {
         console.warn('[downloadMediaBuffer Axios Warning]:', err.message);
     }
 
-    // Secondary fallback: Native fetch
+    if (axTimedOut) return null;
+
+    // Secondary fallback: Native fetch with strict body-read wall deadline
     try {
         const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-        const fRes = await fetch(url, {
-            headers,
-            signal: ctrl.signal
-        });
-        clearTimeout(timer);
-        if (fRes.ok) {
-            const ct = String(fRes.headers.get('content-type') || '').toLowerCase();
-            if (ct.includes('text/html') || ct.includes('application/json')) {
-                throw new Error(`Invalid media content-type: ${ct}`);
+        const timer = setTimeout(() => ctrl.abort(), Math.min(wallTimeout, 25000));
+        try {
+            const fRes = await fetch(url, {
+                headers,
+                signal: ctrl.signal
+            });
+            if (fRes.ok) {
+                const ct = String(fRes.headers.get('content-type') || '').toLowerCase();
+                if (ct.includes('text/html') || ct.includes('application/json')) {
+                    throw new Error(`Invalid media content-type: ${ct}`);
+                }
+                const ab = await fRes.arrayBuffer();
+                const buf = Buffer.from(ab);
+                if (buf.length > 5000 && !looksLikeHtmlOrJson(buf)) {
+                    return buf;
+                }
             }
-            const ab = await fRes.arrayBuffer();
-            if (ab && ab.byteLength > 5000) {
-                return Buffer.from(ab);
-            }
+        } finally {
+            clearTimeout(timer);
         }
     } catch (fErr) {
         console.warn('[downloadMediaBuffer Fetch Warning]:', fErr.message);
@@ -203,72 +314,101 @@ async function downloadMediaBuffer(url, timeoutMs = 90000) {
  * Resilient File-Based Downloader for Video (Streams chunk-by-chunk to disk)
  * Avoids Node.js 50MB arraybuffer heap crashes and guarantees genuine MP4 container.
  */
-async function downloadMediaToFile(url, destPath, timeoutMs = 180000) {
-    const headers = getMediaHeaders(url);
+async function downloadMediaToFile(url, destPath, timeoutMs = 180000, extraHeaders = null) {
+    const headers = getMediaHeaders(url, extraHeaders);
 
-    // Primary: Axios streaming directly to disk
-    try {
-        const res = await axios({
-            method: 'GET',
-            url,
-            responseType: 'stream',
-            timeout: timeoutMs,
-            headers
-        });
-
-        const ct = String(res.headers['content-type'] || '').toLowerCase();
-        if (ct.includes('text/html') || ct.includes('application/json')) {
-            throw new Error(`Server returned non-media content type (${ct})`);
+    const verifyFileValid = () => {
+        if (!fsSync.existsSync(destPath)) return { valid: false, size: 0 };
+        const size = fsSync.statSync(destPath).size;
+        if (size <= 50000) return { valid: false, size };
+        const fd = fsSync.openSync(destPath, 'r');
+        const headBuf = Buffer.alloc(100);
+        fsSync.readSync(fd, headBuf, 0, 100, 0);
+        fsSync.closeSync(fd);
+        if (looksLikeHtmlOrJson(headBuf)) {
+            throw new Error('Downloaded file contains HTML/JSON bot challenge.');
         }
+        return { valid: true, size };
+    };
 
-        const ws = fsSync.createWriteStream(destPath);
-        res.data.pipe(ws);
+    // Zero-throttle chunked Range download directly to disk for googlevideo.com streams
+    if (/googlevideo\.com/i.test(String(url || ''))) {
+        const chunkedRes = await downloadGooglevideoChunked(url, headers, { maxBytes: 85 * 1024 * 1024, destPath });
+        if (chunkedRes) {
+            const check = verifyFileValid();
+            if (check.valid) return { success: true, size: check.size };
+        }
+        try { if (fsSync.existsSync(destPath)) fsSync.unlinkSync(destPath); } catch (_) {}
+    }
 
-        await new Promise((resolve, reject) => {
-            ws.on('finish', resolve);
-            ws.on('error', reject);
-            res.data.on('error', reject);
-        });
+    const wallTimeout = Math.min(Math.max(Number(timeoutMs) || 60000, 10000), 65000);
 
-        if (fsSync.existsSync(destPath)) {
-            const size = fsSync.statSync(destPath).size;
-            if (size > 50000) {
-                // Verify not an HTML error file
-                const fd = fsSync.openSync(destPath, 'r');
-                const headBuf = Buffer.alloc(100);
-                fsSync.readSync(fd, headBuf, 0, 100, 0);
-                fsSync.closeSync(fd);
-                const headStr = headBuf.toString('utf8').toLowerCase();
-                if (headStr.includes('<!doctype') || headStr.includes('<html')) {
-                    throw new Error('Downloaded file contains HTML bot challenge.');
-                }
-                return { success: true, size };
+    let axStreamTimedOut = false;
+    // Primary: Axios streaming directly to disk with wall-clock deadline
+    try {
+        const axCtrl = new AbortController();
+        const axTimer = setTimeout(() => { axStreamTimedOut = true; axCtrl.abort(); }, wallTimeout);
+        try {
+            const res = await axios({
+                method: 'GET',
+                url,
+                responseType: 'stream',
+                timeout: wallTimeout,
+                signal: axCtrl.signal,
+                headers
+            });
+
+            const ct = String(res.headers['content-type'] || '').toLowerCase();
+            if (ct.includes('text/html') || ct.includes('application/json')) {
+                throw new Error(`Server returned non-media content type (${ct})`);
             }
+
+            const ws = fsSync.createWriteStream(destPath);
+            res.data.pipe(ws);
+
+            await new Promise((resolve, reject) => {
+                ws.on('finish', resolve);
+                ws.on('error', reject);
+                res.data.on('error', reject);
+            });
+
+            const check = verifyFileValid();
+            if (check.valid) return { success: true, size: check.size };
+        } finally {
+            clearTimeout(axTimer);
         }
     } catch (err) {
         console.warn('[downloadMediaToFile Axios Stream Warning]:', err.message);
         try { if (fsSync.existsSync(destPath)) fsSync.unlinkSync(destPath); } catch (_) {}
     }
 
+    if (axStreamTimedOut) return { success: false };
+
     // Secondary fallback: Native fetch streaming
     try {
         const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-        const fRes = await fetch(url, {
-            headers,
-            signal: ctrl.signal
-        });
-        clearTimeout(timer);
+        const timer = setTimeout(() => ctrl.abort(), Math.min(wallTimeout, 45000));
+        try {
+            const fRes = await fetch(url, {
+                headers,
+                signal: ctrl.signal
+            });
 
-        if (fRes.ok && fRes.body) {
-            const { pipeline } = require('stream/promises');
-            const { Readable } = require('stream');
-            const ws = fsSync.createWriteStream(destPath);
-            await pipeline(Readable.fromWeb(fRes.body), ws);
+            if (fRes.ok && fRes.body) {
+                const ct = String(fRes.headers.get('content-type') || '').toLowerCase();
+                if (ct.includes('text/html') || ct.includes('application/json')) {
+                    throw new Error(`Server returned non-media content type (${ct})`);
+                }
+                const { pipeline } = require('stream/promises');
+                const { Readable } = require('stream');
+                const ws = fsSync.createWriteStream(destPath);
+                await pipeline(Readable.fromWeb(fRes.body), ws);
 
-            if (fsSync.existsSync(destPath) && fsSync.statSync(destPath).size > 50000) {
-                return { success: true, size: fsSync.statSync(destPath).size };
+                const check = verifyFileValid();
+                if (check.valid) return { success: true, size: check.size };
             }
+        } finally {
+            clearTimeout(timer);
         }
     } catch (fErr) {
         console.warn('[downloadMediaToFile Fetch Stream Warning]:', fErr.message);
@@ -350,9 +490,37 @@ async function ytmp3Command(sock, from, msg, args = []) {
         }
 
         // 2. Fetch Audio Buffer directly for 100% Baileys delivery
-        let audioBuffer = await downloadMediaBuffer(audioUrl, 75000);
+        let audioBuffer = await downloadMediaBuffer(audioUrl, 75000, dlData.headers);
         if ((!audioBuffer || audioBuffer.length === 0) && dlData.fallback_url) {
-            audioBuffer = await downloadMediaBuffer(dlData.fallback_url, 75000);
+            audioBuffer = await downloadMediaBuffer(dlData.fallback_url, 75000, dlData.headers);
+        }
+
+        // Fallback API tier re-resolve if primary CDN rejected/expired
+        if (!audioBuffer || audioBuffer.length === 0) {
+            linkCache.delete(`mp3:${videoInfo.url}`);
+            try {
+                const { ytdlAuto } = require('../lib/ytdlScraper');
+                const fresh = await ytdlAuto(videoInfo.url, 'mp3', {
+                    skipInnertube: true,
+                    excludeSources: dlData.engine ? [dlData.engine] : []
+                });
+                if (fresh?.status && fresh?.download_url) {
+                    audioBuffer = await downloadMediaBuffer(fresh.download_url, 75000, fresh.headers);
+                }
+            } catch (_) {}
+        }
+
+        // Local yt-dlp / ytdl-core fallback if CDN fetch failed
+        if (!audioBuffer || audioBuffer.length === 0) {
+            try {
+                const mediaDl = require('../lib/media-dl');
+                const local = await mediaDl.downloadAudio(videoInfo.url, { fallbackQuery: finalTitle });
+                if (local?.buffer?.length > 1000) {
+                    audioBuffer = local.buffer;
+                }
+            } catch (localErr) {
+                console.warn('[YTMP3 Local Fallback Warning]:', localErr.message);
+            }
         }
 
         // 3. Send Playable Audio with proper MP3 conversion if stream is M4A/MP4 container
@@ -382,14 +550,16 @@ async function ytmp3Command(sock, from, msg, args = []) {
                 fileName: `${cleanTitle}.${finalExt}`,
                 ptt: false
             }, { quoted: msg });
-        } else {
-            // Stream URL fallback if buffer fetch failed
+        } else if (!/innertube/i.test(dlData.engine || '')) {
+            // Stream URL fallback for non-header-locked CDNs
             await sock.sendMessage(from, {
                 audio: { url: audioUrl },
                 mimetype: 'audio/mpeg',
                 fileName: `${cleanTitle}.mp3`,
                 ptt: false
             }, { quoted: msg });
+        } else {
+            throw new Error('Audio stream download failed across all engines.');
         }
 
         await sock.sendMessage(from, { react: { text: '🎶', key: msg.key } }).catch(() => {});
@@ -473,9 +643,22 @@ async function ytmp4Command(sock, from, msg, args = []) {
         const tempFilePath = path.join(tempDir, tempFileName);
 
         try {
-            let dlResult = await downloadMediaToFile(videoUrl, tempFilePath, 180000);
+            let dlResult = await downloadMediaToFile(videoUrl, tempFilePath, 180000, dlData.headers);
             if (!dlResult.success && dlData.fallback_url) {
-                dlResult = await downloadMediaToFile(dlData.fallback_url, tempFilePath, 180000);
+                dlResult = await downloadMediaToFile(dlData.fallback_url, tempFilePath, 180000, dlData.headers);
+            }
+            if (!dlResult.success) {
+                linkCache.delete(`mp4:${videoInfo.url}`);
+                try {
+                    const { ytdlAuto } = require('../lib/ytdlScraper');
+                    const fresh = await ytdlAuto(videoInfo.url, '360', {
+                        skipInnertube: true,
+                        excludeSources: dlData.engine ? [dlData.engine] : []
+                    });
+                    if (fresh?.status && fresh?.download_url) {
+                        dlResult = await downloadMediaToFile(fresh.download_url, tempFilePath, 180000, fresh.headers);
+                    }
+                } catch (_) {}
             }
 
             if (dlResult.success && fsSync.existsSync(tempFilePath)) {
@@ -487,13 +670,35 @@ async function ytmp4Command(sock, from, msg, args = []) {
                     caption
                 }, { quoted: msg });
             } else {
-                // Secondary URL Stream fallback
-                await sock.sendMessage(from, {
-                    video: { url: dlData.fallback_url || videoUrl },
-                    mimetype: 'video/mp4',
-                    fileName: `${cleanTitle}.mp4`,
-                    caption
-                }, { quoted: msg });
+                linkCache.delete(`mp4:${videoInfo.url}`);
+                let localVideoBuf = null;
+                try {
+                    const mediaDl = require('../lib/media-dl');
+                    const local = await mediaDl.downloadVideo(videoInfo.url, { fallbackQuery: finalTitle });
+                    if (local?.buffer?.length > 50000) {
+                        localVideoBuf = local.buffer;
+                    }
+                } catch (localErr) {
+                    console.warn('[YTMP4 Local Fallback Warning]:', localErr.message);
+                }
+
+                if (localVideoBuf) {
+                    await sock.sendMessage(from, {
+                        video: localVideoBuf,
+                        mimetype: 'video/mp4',
+                        fileName: `${cleanTitle}.mp4`,
+                        caption
+                    }, { quoted: msg });
+                } else if (!/innertube/i.test(dlData.engine || '')) {
+                    await sock.sendMessage(from, {
+                        video: { url: dlData.fallback_url || videoUrl },
+                        mimetype: 'video/mp4',
+                        fileName: `${cleanTitle}.mp4`,
+                        caption
+                    }, { quoted: msg });
+                } else {
+                    throw new Error('Video stream download failed across all engines.');
+                }
             }
         } finally {
             try {
@@ -516,5 +721,6 @@ async function ytmp4Command(sock, from, msg, args = []) {
 
 module.exports = {
     ytmp3Command,
-    ytmp4Command
+    ytmp4Command,
+    downloadMediaBuffer
 };

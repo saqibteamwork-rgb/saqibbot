@@ -553,7 +553,7 @@ const handledSetArcMsgIds = new Set();
  * 2) `.delset arc <channel_link>` ➔ Removes target routing for that specific channel!
  * 3) `.delset arc all` ➔ Clears all targets completely!
  */
-async function unsetArcTargetCommand(sock, from, msg, isOwner, args = [], groupMetadata = null) {
+async function unsetArcTargetCommand(sock, from, msg, isOwner, args = [], groupMetadata = null, isMasterOwner = false) {
     const msgId = msg?.key?.id;
     if (msgId) {
         if (handledSetArcMsgIds.has(msgId)) return;
@@ -563,22 +563,20 @@ async function unsetArcTargetCommand(sock, from, msg, isOwner, args = [], groupM
         }
     }
 
-    if (!isOwner) {
+    if (!isMasterOwner) {
         try {
             const ownerManager = require('./ownerManager');
-            if (await ownerManager.verifyPremiumOrOwnerAsync(sock, msg, from, groupMetadata)) {
-                isOwner = true;
-            }
+            isMasterOwner = Boolean(ownerManager.checkIsMasterOwner(msg));
         } catch {}
     }
 
-    if (!isOwner) {
+    if (!isMasterOwner) {
         await sock.sendMessage(from, { react: { text: '❌', key: msg.key } }).catch(() => {});
         return await sock.sendMessage(from, {
-            text: `╭━━━〔 🔒 *OWNER ONLY COMMAND* 〕━━━┈⊷\n` +
+            text: `╭━━━〔 🔒 *MASTER OWNER ONLY* 〕━━━┈⊷\n` +
                   `┃ ❌ *Access Denied!*\n` +
-                  `┃ Ye command sirf Bot Owner ya\n` +
-                  `┃ Premium Members run kar sakte hain!\n` +
+                  `┃ Ye command sirf *Master Owner*\n` +
+                  `┃ run kar sakta hai!\n` +
                   `╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷`
         }, { quoted: msg });
     }
@@ -741,7 +739,7 @@ async function unsetArcTargetCommand(sock, from, msg, isOwner, args = [], groupM
  * 5) `.set arc del` / `.set arc unset` ➔ Unlinks current chat from receiving links!
  * 6) `.set arc del <channel_link>` ➔ Removes route for that channel!
  */
-async function setArcTargetCommand(sock, from, msg, isOwner, args = [], groupMetadata = null) {
+async function setArcTargetCommand(sock, from, msg, isOwner, args = [], groupMetadata = null, isMasterOwner = false) {
     const msgId = msg?.key?.id;
     if (msgId) {
         if (handledSetArcMsgIds.has(msgId)) return;
@@ -751,22 +749,20 @@ async function setArcTargetCommand(sock, from, msg, isOwner, args = [], groupMet
         }
     }
 
-    if (!isOwner) {
+    if (!isMasterOwner) {
         try {
             const ownerManager = require('./ownerManager');
-            if (await ownerManager.verifyPremiumOrOwnerAsync(sock, msg, from, groupMetadata)) {
-                isOwner = true;
-            }
+            isMasterOwner = Boolean(ownerManager.checkIsMasterOwner(msg));
         } catch {}
     }
 
-    if (!isOwner) {
+    if (!isMasterOwner) {
         await sock.sendMessage(from, { react: { text: '❌', key: msg.key } }).catch(() => {});
         return await sock.sendMessage(from, {
-            text: `╭━━━〔 🔒 *OWNER ONLY COMMAND* 〕━━━┈⊷\n` +
+            text: `╭━━━〔 🔒 *MASTER OWNER ONLY* 〕━━━┈⊷\n` +
                   `┃ ❌ *Access Denied!*\n` +
-                  `┃ Ye command sirf *Bot Owner* ya\n` +
-                  `┃ *Premium Members* run kar sakte hain!\n` +
+                  `┃ Ye command sirf *Master Owner*\n` +
+                  `┃ run kar sakta hai!\n` +
                   `╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷`
         }, { quoted: msg });
     }
@@ -1130,9 +1126,15 @@ async function setArcTargetCommand(sock, from, msg, isOwner, args = [], groupMet
  * Command: .chalert / .chforward
  * Manage the auto post forwarder settings
  */
-async function chalertCommand(sock, from, msg, isOwner, args = []) {
-    if (!isOwner) {
-        return await sock.sendMessage(from, { text: '❌ Sirf Bot Owner is command ko use kar sakta hai.' }, { quoted: msg });
+async function chalertCommand(sock, from, msg, isOwner, args = [], isMasterOwner = false) {
+    if (!isMasterOwner) {
+        try {
+            const ownerManager = require('./ownerManager');
+            isMasterOwner = Boolean(ownerManager.checkIsMasterOwner(msg));
+        } catch {}
+    }
+    if (!isMasterOwner) {
+        return await sock.sendMessage(from, { text: '❌ Sirf *Master Owner* is command ko use kar sakta hai.' }, { quoted: msg });
     }
 
     const config = loadConfig();

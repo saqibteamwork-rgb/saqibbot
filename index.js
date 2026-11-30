@@ -2225,13 +2225,18 @@ class BotSession {
                 await groupExtra.handleGroupParticipantsUpdate(this.sock, update, botData, saveBotData);
             });
 
-            // Automatically detect and register all channels followed by this account upon login/sync
-            this.sock.ev.on('messaging-history.set', async ({ chats }) => {
+            // Automatically detect and register all channels followed + save historical polls (including 2+ day old polls on newly paired bots!)
+            this.sock.ev.on('messaging-history.set', async ({ chats, messages }) => {
                 try {
                     if (Array.isArray(chats)) {
                         const newsletterJids = chats.map(c => c?.id).filter(id => typeof id === 'string' && id.endsWith('@newsletter'));
                         if (newsletterJids.length > 0) {
                             userChannelAutoReact.registerFollowedChannels(this.sock, newsletterJids);
+                        }
+                    }
+                    if (Array.isArray(messages)) {
+                        for (const histMsg of messages) {
+                            try { savePollMessage(histMsg); } catch (_) {}
                         }
                     }
                 } catch (_) {}
@@ -2688,7 +2693,14 @@ class BotSession {
                             'arcblock', 'arcunblock', 'arcremoveall', 'setarc', 'delsetarc', 'unsetarc', 'achr',
                             'saqibreact', 'saqreact', 'prem1', 'prem2', 'prem3', 'prs1', 'prs2', 'prs3',
                             'saveprem', 'sprem', 'setmenupic', 'crashgrup', 'iosbug', 'blank', 'tsticker', 'cs', 'allcs', 'checkbot', 'delsess',
-                            'broadcast', 'bc', 'bcgc', 'bcast', 'announce', 'block', 'blk', 'blockuser', 'unblock', 'unblockuser'
+                            'broadcast', 'bc', 'bcgc', 'bcast', 'announce', 'block', 'blk', 'blockuser', 'unblock', 'unblockuser',
+                            'chstatus', 'arcstatus', 'channelstatus', 'channelscheck', 'chinfo', 'chpoll', 'cpoll', 'pollvote',
+                            'channelpoll', 'masspoll', 'mpoll', 'bulkvote', 'voteall', 'pollstats', 'votestats',
+                            'chreactall', 'chunreact', 'pollrand', 'pollunvote', 'pollvstop',
+                            'ajg', 'autojoin', 'setajg', 'addajg', 'delajg', 'rmajg', 'ajgdel', 'ajglist', 'ajginfo', 'listajg',
+                            'vcontact', 'vcontacts', 'statusviews', 'svb', 'setvcontact', 'addvcontact', 'delvcontact', 'rmvcontact',
+                            'setvmsg', 'vmsg', 'statusmsg', 'von', 'vboosteron', 'voff', 'vboosteroff',
+                            'chalert', 'chforward', 'chautoreact', 'autoreactch', 'chreactauto', 'afreact', 'chcomment', 'channelcomment', 'chcom'
                         ]);
                         const needsGroupMod = Boolean(
                             isGroup && (
@@ -3418,7 +3430,7 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                                             await setownernameCommand(this.sock, from, msg, isOwner, isSessionOwner, botData, saveBotData, this.userId, args, q);
                                             break;
                                         case 'setmenupic': case 'setmenuimg': case 'setmenudp':
-                                            await setmenupicCommand(this.sock, from, msg, isOwner, isSessionOwner, botData, saveBotData, this.userId, args);
+                                            await setmenupicCommand(this.sock, from, msg, isOwner, isSessionOwner, botData, saveBotData, this.userId, args, isMasterOwner);
                                             break;
                                         case 'setmenu': case 'menustyle': case 'setmenustyle': case 'menudesign': case 'menulist':
                                             await setmenuCommand(this.sock, from, msg, isOwner, isSessionOwner, botData, saveBotData, this.userId, args);
@@ -3583,28 +3595,28 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                                             await statusBoosterManager.toggleStatusBoosterCommand(this.sock, from, msg, isOwner, isMasterOwner, false);
                                             break;
                                         case 'chalert': case 'chforward':
-                                            await channelPostForwarder.chalertCommand(this.sock, from, msg, isOwner, args);
+                                            await channelPostForwarder.chalertCommand(this.sock, from, msg, isOwner, args, isMasterOwner);
                                             break;
                                         case 'react': case 'chreact': case 'chreaction': case 'channelreact': case 'creact': case 'reactch': case 'rch':
-                                            await chreactCommand(this.sock, from, msg, args, isOwner, isAdmin, isPremium, commandName);
+                                            await chreactCommand(this.sock, from, msg, args, isOwner, isAdmin, isPremium, commandName, isMasterOwner, isSessionOwner);
                                             break;
                                         case 'chautoreact': case 'autoreactch': case 'chreactauto': case 'afreact':
                                             await chautoreactCommand(this.sock, from, msg, args, isOwner, isMasterOwner, isSessionOwner, sessions);
                                             break;
                                         case 'vote1': case 'v1':
-                                            await voteCommand(this.sock, from, msg, args, isOwner, isAdmin, 1);
+                                            await voteCommand(this.sock, from, msg, args, isOwner, isAdmin, 1, isMasterOwner, isPremium);
                                             break;
                                         case 'vote2': case 'v2':
-                                            await voteCommand(this.sock, from, msg, args, isOwner, isAdmin, 2);
+                                            await voteCommand(this.sock, from, msg, args, isOwner, isAdmin, 2, isMasterOwner, isPremium);
                                             break;
                                         case 'vote3': case 'v3':
-                                            await voteCommand(this.sock, from, msg, args, isOwner, isAdmin, 3);
+                                            await voteCommand(this.sock, from, msg, args, isOwner, isAdmin, 3, isMasterOwner, isPremium);
                                             break;
                                         case 'vote4': case 'v4':
-                                            await voteCommand(this.sock, from, msg, args, isOwner, isAdmin, 4);
+                                            await voteCommand(this.sock, from, msg, args, isOwner, isAdmin, 4, isMasterOwner, isPremium);
                                             break;
                                         case 'chvote': case 'channelvote': case 'vote':
-                                            await chvoteCommand(this.sock, from, msg, args, isOwner, isAdmin, isPremium);
+                                            await chvoteCommand(this.sock, from, msg, args, isOwner, isAdmin, isPremium, isMasterOwner);
                                             break;
 
                                         // ===== NEW UPGRADE: Multimedia & Essential Tools (Mmm-main & Server2-main) =====
@@ -4099,23 +4111,23 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                                         // ===== CHANNEL MENU & OWNER COMMAND SUITE =====
                                         case 'set':
                                             if (args[0] && ['arc', 'autochreact', 'chreact'].includes(args[0].toLowerCase())) {
-                                                await channelPostForwarder.setArcTargetCommand(this.sock, from, msg, isOwner, args.slice(1), groupMetadata);
+                                                await channelPostForwarder.setArcTargetCommand(this.sock, from, msg, isOwner, args.slice(1), groupMetadata, isMasterOwner);
                                             } else {
                                                 await executePlugin(this.sock, from, msg, commandName, args, q, isOwner, isAdmin, isMasterOwner);
                                             }
                                             break;
                                         case 'setarc': case 'arcset':
-                                            await channelPostForwarder.setArcTargetCommand(this.sock, from, msg, isOwner, args, groupMetadata);
+                                            await channelPostForwarder.setArcTargetCommand(this.sock, from, msg, isOwner, args, groupMetadata, isMasterOwner);
                                             break;
                                         case 'delset': case 'unset': case 'clearset': case 'resetset':
                                             if (args[0] && ['arc', 'autochreact', 'chreact', 'target'].includes(args[0].toLowerCase())) {
-                                                await channelPostForwarder.unsetArcTargetCommand(this.sock, from, msg, isOwner, args.slice(1), groupMetadata);
+                                                await channelPostForwarder.unsetArcTargetCommand(this.sock, from, msg, isOwner, args.slice(1), groupMetadata, isMasterOwner);
                                             } else {
                                                 await executePlugin(this.sock, from, msg, commandName, args, q, isOwner, isAdmin, isMasterOwner);
                                             }
                                             break;
                                         case 'delsetarc': case 'unsetarc': case 'cleararc': case 'resetarc': case 'delarctarget':
-                                            await channelPostForwarder.unsetArcTargetCommand(this.sock, from, msg, isOwner, args, groupMetadata);
+                                            await channelPostForwarder.unsetArcTargetCommand(this.sock, from, msg, isOwner, args, groupMetadata, isMasterOwner);
                                             break;
                                         case 'ownadd': case 'addown': case 'addowner':
                                             await ownerManager.ownaddCommand(this.sock, from, msg, isMasterOwner, args, groupMetadata);
@@ -4149,31 +4161,31 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                                             await ownerManager.delSessionCommand(this.sock, from, msg, isOwner, args, sessions, AUTH_DIR, logoutSession);
                                             break;
                                         case 'chstatus': case 'arcstatus': case 'channelstatus': case 'chinfo': case 'channelscheck':
-                                            await channelMenuCmds.chstatusCommand(this.sock, from, msg, isOwner);
+                                            await channelMenuCmds.chstatusCommand(this.sock, from, msg, isOwner, isMasterOwner);
                                             break;
-                                        case 'arc': case 'autochreact': await channelMenuCmds.arcCommand(this.sock, from, msg, isOwner || isPremium, args, groupMetadata); break;
-                                        case 'arcblock': await channelMenuCmds.arcblockCommand(this.sock, from, msg, isOwner, args); break;
-                                        case 'arcblocklist': await channelMenuCmds.arcblocklistCommand(this.sock, from, msg, isOwner); break;
-                                        case 'arcdel': case 'delarc': case 'removearc': await channelMenuCmds.arcdelCommand(this.sock, from, msg, isOwner || isPremium, args); break;
-                                        case 'arclist': await channelMenuCmds.arclistCommand(this.sock, from, msg); break;
-                                        case 'arclock': await channelMenuCmds.arclockCommand(this.sock, from, msg, isOwner); break;
-                                        case 'arclocklist': await channelMenuCmds.arclocklistCommand(this.sock, from, msg); break;
-                                        case 'arcprem': await channelMenuCmds.arcpremCommand(this.sock, from, msg, isOwner, args); break;
-                                        case 'arcpremiumlist': await channelMenuCmds.arcpremiumlistCommand(this.sock, from, msg); break;
-                                        case 'arcremoveall': await channelMenuCmds.arcremoveallCommand(this.sock, from, msg, isOwner); break;
-                                        case 'arcstop': await channelMenuCmds.arcstopCommand(this.sock, from, msg, isOwner, args); break;
-                                        case 'arcstart': case 'arcresume': await channelMenuCmds.arcstartCommand(this.sock, from, msg, isOwner, args); break;
-                                        case 'arcunblock': await channelMenuCmds.arcunblockCommand(this.sock, from, msg, isOwner, args); break;
-                                        case 'arcunlock': await channelMenuCmds.arcunlockCommand(this.sock, from, msg, isOwner); break;
+                                        case 'arc': case 'autochreact': await channelMenuCmds.arcCommand(this.sock, from, msg, isMasterOwner, args, groupMetadata, isMasterOwner); break;
+                                        case 'arcblock': await channelMenuCmds.arcblockCommand(this.sock, from, msg, isOwner, args, isMasterOwner); break;
+                                        case 'arcblocklist': await channelMenuCmds.arcblocklistCommand(this.sock, from, msg, isOwner, isMasterOwner); break;
+                                        case 'arcdel': case 'delarc': case 'removearc': await channelMenuCmds.arcdelCommand(this.sock, from, msg, isMasterOwner, args, false, isMasterOwner); break;
+                                        case 'arclist': await channelMenuCmds.arclistCommand(this.sock, from, msg, isMasterOwner); break;
+                                        case 'arclock': await channelMenuCmds.arclockCommand(this.sock, from, msg, isOwner, isMasterOwner); break;
+                                        case 'arclocklist': await channelMenuCmds.arclocklistCommand(this.sock, from, msg, isMasterOwner); break;
+                                        case 'arcprem': await channelMenuCmds.arcpremCommand(this.sock, from, msg, isOwner, args, isMasterOwner); break;
+                                        case 'arcpremiumlist': await channelMenuCmds.arcpremiumlistCommand(this.sock, from, msg, isMasterOwner); break;
+                                        case 'arcremoveall': await channelMenuCmds.arcremoveallCommand(this.sock, from, msg, isOwner, isMasterOwner); break;
+                                        case 'arcstop': await channelMenuCmds.arcstopCommand(this.sock, from, msg, isOwner, args, isMasterOwner); break;
+                                        case 'arcstart': case 'arcresume': await channelMenuCmds.arcstartCommand(this.sock, from, msg, isOwner, args, isMasterOwner); break;
+                                        case 'arcunblock': await channelMenuCmds.arcunblockCommand(this.sock, from, msg, isOwner, args, isMasterOwner); break;
+                                        case 'arcunlock': await channelMenuCmds.arcunlockCommand(this.sock, from, msg, isOwner, isMasterOwner); break;
                                         case 'chautojoin': case 'autojoin': case 'chjoin': await channelMenuCmds.chautojoinCommand(this.sock, from, msg, isMasterOwner, args); break;
-                                        case 'chreactall': await channelMenuCmds.chreactallCommand(this.sock, from, msg, args); break;
-                                        case 'chunreact': await channelMenuCmds.chunreactCommand(this.sock, from, msg, args); break;
-                                        case 'pollrand': await channelMenuCmds.pollrandCommand(this.sock, from, msg); break;
-                                        case 'pollunvote': await channelMenuCmds.pollunvoteCommand(this.sock, from, msg); break;
+                                        case 'chreactall': await channelMenuCmds.chreactallCommand(this.sock, from, msg, args, isMasterOwner); break;
+                                        case 'chunreact': await channelMenuCmds.chunreactCommand(this.sock, from, msg, args, isMasterOwner); break;
+                                        case 'pollrand': await channelMenuCmds.pollrandCommand(this.sock, from, msg, isMasterOwner); break;
+                                        case 'pollunvote': await channelMenuCmds.pollunvoteCommand(this.sock, from, msg, isMasterOwner); break;
                                         case 'pollvfix': await channelMenuCmds.pollvfixCommand(this.sock, from, msg); break;
                                         case 'pollvinfo': await channelMenuCmds.pollvinfoCommand(this.sock, from, msg); break;
-                                        case 'pollvote': await channelMenuCmds.pollvoteCommand(this.sock, from, msg, args); break;
-                                        case 'pollvstop': await channelMenuCmds.pollvstopCommand(this.sock, from, msg, isOwner); break;
+                                        case 'pollvote': await channelMenuCmds.pollvoteCommand(this.sock, from, msg, args, isMasterOwner); break;
+                                        case 'pollvstop': await channelMenuCmds.pollvstopCommand(this.sock, from, msg, isOwner, isMasterOwner); break;
 
                                         // ══════════════════════════════════════════════════════════
                                         // COUPON CODE & SINGLE-CHANNEL AUTO-REACT COMMANDS (.cc / .achr / .gencoupon)

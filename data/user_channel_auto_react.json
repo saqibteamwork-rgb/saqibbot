@@ -1094,7 +1094,16 @@
         "120363412778553777@newsletter"
       ],
       "updatedAt": 1795542133438
+    },
+    "923001112233": {
+      "enabled": true,
+      "emojis": null,
+      "totalReacted": 0,
+      "lastReactedAt": null,
+      "channelCount": 0,
+      "followedJids": [],
+      "updatedAt": 1796024882055
     }
   },
-  "updatedAt": 1795542133438
+  "updatedAt": 1796024882055
 }

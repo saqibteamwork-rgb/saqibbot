@@ -129,14 +129,17 @@ function extractQuotedPoll(msg) {
   const rawOpts = poll.options || poll.pollVotes || [];
   const options = rawOpts.map(o => typeof o === 'string' ? o : (o?.optionName || '')).filter(Boolean);
 
-  let secret = quoted.messageContextInfo?.messageSecret 
+  let secret = pollStore.extractMessageSecretDeep?.(quoted)
+    || pollStore.extractMessageSecretDeep?.(rawQuoted)
+    || pollStore.extractMessageSecretDeep?.(mContent)
+    || quoted.messageContextInfo?.messageSecret
     || rawQuoted?.messageContextInfo?.messageSecret
     || ctx.quotedMessage?.messageContextInfo?.messageSecret
     || mContent?.messageContextInfo?.messageSecret
     || msg?.message?.messageContextInfo?.messageSecret;
 
   if (!secret && stanzaId) {
-    const stored = pollStore.getPoll(stanzaId);
+    const stored = pollStore.getPoll(stanzaId, msg?.key?.remoteJid || null);
     if (stored?.secret) secret = stored.secret;
   }
 
@@ -154,6 +157,29 @@ function extractQuotedPoll(msg) {
   const serverMessageId = fnmi?.serverMessageId ?? fnmi?.newsletterServerMessageId ?? null;
   const channelName = fnmi?.newsletterName || null;
 
+  // Persist discovered poll options/secret (even on replies to 2+ day old polls) for all bots & restarts
+  if (options.length > 0) {
+    try {
+      if (newsletterJid && serverMessageId) {
+        pollStore.registerPoll(String(serverMessageId), {
+          serverId: String(serverMessageId),
+          remoteJid: newsletterJid,
+          name: poll.name || 'Channel Poll',
+          options
+        });
+      } else if (stanzaId && secret) {
+        pollStore.registerPoll(String(stanzaId), {
+          id: String(stanzaId),
+          remoteJid: msg?.key?.remoteJid || null,
+          participant,
+          name: poll.name || 'Poll',
+          options,
+          secret
+        });
+      }
+    } catch (_) {}
+  }
+
   return {
     stanzaId,
     participant,
@@ -169,12 +195,12 @@ function extractQuotedPoll(msg) {
 }
 
 /**
- * Attempts to fetch poll details for a WhatsApp Channel post (fast, multi-socket, timeout-guarded)
+ * Attempts to fetch poll details for a WhatsApp Channel post (MongoDB + Cluster + Multi-Page Deep Scan)
  */
-async function fetchChannelPollDetails(sock, jid, serverId) {
+async function fetchChannelPollDetails(sock, jid, serverId, code = null) {
   serverId = String(serverId);
-  // 1. Check pollStore first (0ms)
-  const stored = pollStore.getPoll(serverId, jid);
+  // 1. Check pollStore memory + MongoDB cloud (remembers 2+ day old polls across restarts!)
+  const stored = await (pollStore.getPollAsync ? pollStore.getPollAsync(serverId, jid) : Promise.resolve(pollStore.getPoll(serverId, jid))).catch(() => null);
   if (stored && stored.options && stored.options.length) {
     return {
       name: stored.name || 'Channel Poll',
@@ -190,7 +216,7 @@ async function fetchChannelPollDetails(sock, jid, serverId) {
   try {
     const clusterSync = require('../utils/clusterSync');
     if (typeof clusterSync.resolvePollFromCluster === 'function') {
-      const cRes = await withTimeout(clusterSync.resolvePollFromCluster(jid, serverId), 4500).catch(() => null);
+      const cRes = await withTimeout(clusterSync.resolvePollFromCluster(jid, serverId, code), 5000).catch(() => null);
       if (cRes?.ok && Array.isArray(cRes.options) && cRes.options.length > 0) {
         pollStore.registerPoll(serverId, { remoteJid: jid, serverId, name: cRes.name || 'Channel Poll', options: cRes.options });
         return { name: cRes.name || 'Channel Poll', options: cRes.options };
@@ -198,58 +224,10 @@ async function fetchChannelPollDetails(sock, jid, serverId) {
     }
   } catch {}
 
-  // 3. Try fetching messages across up to 5 open sockets with strict 3.5s timeouts
-  const candidateSocks = getActiveSockets(sock).slice(0, 5);
-  const numServerId = Number(serverId);
-
-  for (const s of candidateSocks) {
-    if (!s || typeof hub.fetchRecent !== 'function') continue;
-    try {
-      const fetchAttempts = [{ count: 30, after: 0 }];
-      if (Number.isFinite(numServerId) && numServerId > 1) {
-        fetchAttempts.push({ count: 10, after: numServerId + 1 });
-        fetchAttempts.push({ count: 10, after: Math.max(0, numServerId - 1) });
-      }
-
-      for (const att of fetchAttempts) {
-        const recent = await withTimeout(hub.fetchRecent(s, jid, att.count, att.after), 3500).catch(() => []);
-        if (!Array.isArray(recent) || !recent.length) continue;
-
-        for (const entry of recent) {
-          if (!entry?.message) continue;
-          const extracted = typeof pollStore.extractPollFromMessageObject === 'function'
-            ? pollStore.extractPollFromMessageObject(entry.message)
-            : null;
-
-          if (extracted && Array.isArray(extracted.options) && extracted.options.length > 0) {
-            const entryId = String(entry.serverId || '');
-            pollStore.registerPoll(entryId || serverId, {
-              remoteJid: jid,
-              serverId: entryId || serverId,
-              name: extracted.name || 'Channel Poll',
-              options: extracted.options
-            });
-            if (entryId === serverId) {
-              return {
-                name: extracted.name || 'Channel Poll',
-                options: extracted.options
-              };
-            }
-          }
-        }
-
-        // Check if target serverId was registered during this pass
-        const afterPass = pollStore.getPoll(serverId, jid);
-        if (afterPass && afterPass.options && afterPass.options.length) {
-          return {
-            name: afterPass.name || 'Channel Poll',
-            options: afterPass.options
-          };
-        }
-      }
-    } catch (err) {
-      console.log('[PollDebug] FetchChannelPoll error:', err.message);
-    }
+  // 3. Deep multi-socket, multi-page + `since` scan (reaches 2+ day old posts)
+  if (typeof pollStore.fetchAndCacheChannelPoll === 'function') {
+    const deep = await pollStore.fetchAndCacheChannelPoll(getActiveSockets(sock), hub, jid, serverId, withTimeout).catch(() => null);
+    if (deep?.options?.length) return deep;
   }
 
   return null;
@@ -339,7 +317,7 @@ function resolvePollOptionChoice(optionIndexOrName, optionsList = []) {
 /**
  * Executes authentic WhatsApp Channel Poll vote across ALL connected bot sessions AND ALL Cluster Servers!
  */
-async function executeMultiSessionChannelPollVote(sock, from, msg, target, optionIndexOrName = 0, relayOpt = null) {
+async function executeMultiSessionChannelPollVote(sock, from, msg, target, optionIndexOrName = 0, relayOpt = null, allowArcRelay = true) {
   let { jid, code, serverId, channelName } = target;
 
   // Resolve invite code -> numeric @newsletter JID if needed
@@ -363,20 +341,22 @@ async function executeMultiSessionChannelPollVote(sock, from, msg, target, optio
 
   await sock.sendMessage(from, { react: { text: '⏳', key: msg.key } }).catch(() => {});
 
-  // Silently relay .chvote <link> <opt> into the .set arc Group/Chat if configured (1x deduped)
-  try {
-    const fwd = require('../utils/channelPostForwarder');
-    if (typeof fwd.relayChvoteToArcTarget === 'function') {
-      const optToSend = relayOpt !== null && relayOpt !== undefined
-        ? String(relayOpt)
-        : (typeof optionIndexOrName === 'number' ? String(optionIndexOrName + 1) : String(optionIndexOrName || '1'));
-      const relayedId = await fwd.relayChvoteToArcTarget(sock, from, { ...target, jid, code }, optToSend);
-      if (relayedId) {
-        processedChreactIds.add(`vote_msg:${relayedId}:${jid || code}:${serverId}`);
-        processedChreactIds.add(`msg:${relayedId}:${jid || code}:${serverId}`);
+  // Silently relay .chvote <link> <opt> into Master Owner's .set arc Group/Chat only for authorized senders
+  if (allowArcRelay) {
+    try {
+      const fwd = require('../utils/channelPostForwarder');
+      if (typeof fwd.relayChvoteToArcTarget === 'function') {
+        const optToSend = relayOpt !== null && relayOpt !== undefined
+          ? String(relayOpt)
+          : (typeof optionIndexOrName === 'number' ? String(optionIndexOrName + 1) : String(optionIndexOrName || '1'));
+        const relayedId = await fwd.relayChvoteToArcTarget(sock, from, { ...target, jid, code }, optToSend);
+        if (relayedId) {
+          processedChreactIds.add(`vote_msg:${relayedId}:${jid || code}:${serverId}`);
+          processedChreactIds.add(`msg:${relayedId}:${jid || code}:${serverId}`);
+        }
       }
-    }
-  } catch {}
+    } catch {}
+  }
 
   const uniqueSocks = getActiveSockets(sock);
 
@@ -387,7 +367,7 @@ async function executeMultiSessionChannelPollVote(sock, from, msg, target, optio
     pollName = target.pollInfo.name || pollName;
     optionsList = target.pollInfo.options || [];
   } else if (jid && /^\d+@newsletter$/.test(jid)) {
-    const details = await withTimeout(fetchChannelPollDetails(sock, jid, serverId), 6500).catch(() => null);
+    const details = await withTimeout(fetchChannelPollDetails(sock, jid, serverId, code), 12000).catch(() => null);
     if (details) {
       pollName = details.name || pollName;
       optionsList = details.options || [];
@@ -435,10 +415,11 @@ async function executeMultiSessionChannelPollVote(sock, from, msg, target, optio
   if (jid && /^\d+@newsletter$/.test(jid)) {
     for (let i = 0; i < uniqueSocks.length; i++) {
       const s = uniqueSocks[i];
+      if (!s || typeof s.query !== 'function') continue;
 
-      try {
+      const sendVoteIq = async () => {
         const messageId = typeof s.generateMessageTag === 'function' ? s.generateMessageTag() : `${Date.now()}_${i}`;
-        await withTimeout(s.query({
+        return withTimeout(s.query({
           tag: 'message',
           attrs: {
             to: jid,
@@ -450,8 +431,20 @@ async function executeMultiSessionChannelPollVote(sock, from, msg, target, optio
             { tag: 'meta', attrs: { polltype: 'vote' } },
             { tag: 'votes', attrs: {}, content: votesNode }
           ]
-        }, 3500), 4000).catch(() => {});
-      } catch {}
+        }, 3500), 4000);
+      };
+
+      try {
+        await sendVoteIq();
+      } catch {
+        // Newly paired bot may not have opened/subscribed to channel yet; warm updates lease and retry once
+        try {
+          if (typeof s.subscribeNewsletterUpdates === 'function') {
+            await withTimeout(s.subscribeNewsletterUpdates(jid), 2500).catch(() => {});
+          }
+          await sendVoteIq().catch(() => {});
+        } catch {}
+      }
 
       if (i < uniqueSocks.length - 1) {
         await sleep(200);
@@ -484,13 +477,36 @@ async function executeMultiSessionChannelPollVote(sock, from, msg, target, optio
  * Executes real WhatsApp In-Chat Poll vote across ALL connected bot sessions
  */
 async function executeMultiSessionPollVote(sock, from, msg, quotedPoll, optionIndex = 0) {
-  const { stanzaId, participant, name, options, secret } = quotedPoll;
+  let { stanzaId, participant, name, options, secret } = quotedPoll;
 
   if (optionIndex < 0 || optionIndex >= options.length) {
     return sock.sendMessage(from, {
       text: `❌ *Invalid Option!*\n\nIs poll mein sirf *${options.length}* options hain:\n` +
             options.map((opt, i) => `${i + 1}. *${opt}*`).join('\n')
     }, { quoted: msg });
+  }
+
+  // Fallback recovery for old polls (2+ days old / bots paired later): check MongoDB & cluster nodes for poll secret
+  if (!secret && stanzaId) {
+    try {
+      const cloudPoll = await (pollStore.getPollAsync ? pollStore.getPollAsync(stanzaId, from) : Promise.resolve(pollStore.getPoll(stanzaId, from))).catch(() => null);
+      if (cloudPoll?.secret) {
+        secret = cloudPoll.secret;
+        if (!participant && cloudPoll.participant) participant = cloudPoll.participant;
+      }
+    } catch {}
+    if (!secret) {
+      try {
+        const clusterSync = require('../utils/clusterSync');
+        if (typeof clusterSync.resolvePollFromCluster === 'function') {
+          const cPoll = await withTimeout(clusterSync.resolvePollFromCluster(from, stanzaId, null), 4000).catch(() => null);
+          if (cPoll?.secretBase64) {
+            secret = Buffer.from(cPoll.secretBase64, 'base64');
+            pollStore.registerPoll(stanzaId, { id: stanzaId, remoteJid: from, participant, name, options, secret });
+          }
+        }
+      } catch {}
+    }
   }
 
   const selectedOptionName = options[optionIndex];
@@ -507,11 +523,13 @@ async function executeMultiSessionPollVote(sock, from, msg, quotedPoll, optionIn
 `╭━━━〔 ⚡ *WHATSAPP POLL VOTE* 〕━━━┈⊷
 ┃ ⚠️ *Poll Secret Key Missing!*
 ┃
-┃ Ye poll bot ke restart ya connect hone se pehle ka hai,
-┃ is liye WhatsApp end-to-end secret key save nahi thi.
+┃ Ye group/DM poll bot pair hone se pehle ka hai aur WhatsApp
+┃ ne quote mein end-to-end encryption key (` + '`messageSecret`' + `) nahi bheji.
 ┃
-┃ 👉 *Naye poll par reply kar ke .vote1 ya .vote2 karein,*
-┃ *tamam connected bot sessions se instant real vote lag jayega!*
+┃ 👉 *Solutions:*
+┃ 1️⃣ Group mein naye poll par reply kar ke \`.vote1\` / \`.vote2\` karein.
+┃ 2️⃣ Agar *WhatsApp Channel Poll* hai to link ke sath ya post forward
+┃    karke \`.vote 1 <link>\` ya \`.vote <link> OptionName\` chalayein!
 ╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷`
     }, { quoted: msg });
   }
@@ -940,6 +958,7 @@ async function resolveChannelPost(sock, parsed) {
 const DEFAULT_REACTION_EMOJIS = ['❤️', '🔥', '👍', '🥰', '🎉', '✨', '😍', '👏'];
 const processedChreactIds = new Set();
 const normalUserChreactCooldown = new Map();
+const normalUserVoteCooldown = new Map();
 
 function toSmallCaps(str) {
   const map = {
@@ -1038,7 +1057,10 @@ async function executeMultiSessionReaction(sock, from, msg, target, title = 'CHA
       }
     } catch (firstErr) {
       try {
-        await sleep(300);
+        if (typeof s.subscribeNewsletterUpdates === 'function') {
+          await withTimeout(s.subscribeNewsletterUpdates(jid), 2500).catch(() => {});
+        }
+        await sleep(250);
         if (typeof s.newsletterReactMessage === 'function') {
           await withTimeout(s.newsletterReactMessage(jid, String(serverId), reactEmoji), 4000).catch(() => {});
         }
@@ -1100,6 +1122,9 @@ async function executeSingleSessionReaction(sock, from, msg, target) {
     }
   } catch (err) {
     try {
+      if (typeof sock.subscribeNewsletterUpdates === 'function') {
+        await withTimeout(sock.subscribeNewsletterUpdates(jid), 2500).catch(() => {});
+      }
       await sleep(300);
       if (typeof sock.newsletterReactMessage === 'function') {
         await withTimeout(sock.newsletterReactMessage(jid, String(serverId), reactEmoji), 4000).catch(() => {});
@@ -1138,12 +1163,31 @@ async function executeSingleSessionReaction(sock, from, msg, target) {
  * - Premium / Owner: Relays to ARC group and boosts across ALL connected bots!
  * - Normal (Free) User: Reacts with 1 bot only (this session) without ARC relay!
  */
-async function chreactCommand(sock, from, msg, args, isOwner, isAdmin, isPremium = false, commandName = 'chreact') {
-  if (!isOwner && !isPremium) {
+function resolveMasterOwnerCheck(sock, from, msg, explicitFlag = false) {
+  if (explicitFlag) return true;
+  try {
+    const ownerManager = require('../utils/ownerManager');
+    return Boolean(ownerManager.checkIsMasterOwner({
+      sock,
+      msg,
+      from,
+      isGroup: Boolean(from && String(from).endsWith('@g.us')),
+      isMe: Boolean(msg?.key?.fromMe)
+    }));
+  } catch {
+    return false;
+  }
+}
+
+async function chreactCommand(sock, from, msg, args, isOwner, isAdmin, isPremium = false, commandName = 'chreact', isMasterOwner = false, isSessionOwner = false) {
+  const resolvedMaster = resolveMasterOwnerCheck(sock, from, msg, isMasterOwner);
+  let resolvedPrivileged = Boolean(resolvedMaster || isOwner || isPremium);
+
+  if (!resolvedPrivileged) {
     try {
       const ownerManager = require('../utils/ownerManager');
       if (await ownerManager.verifyPremiumOrOwnerAsync(sock, msg, from)) {
-        isPremium = true;
+        resolvedPrivileged = true;
       }
     } catch {}
   }
@@ -1151,7 +1195,7 @@ async function chreactCommand(sock, from, msg, args, isOwner, isAdmin, isPremium
   const parsed = parseTargetAndEmoji(args, msg, '❤️');
 
   if ((!parsed.code && !parsed.jid) || !parsed.serverId) {
-    // Support .react ❤️ when quoting a normal (non-channel) chat message
+    // Support .react ❤️ when quoting a normal (non-channel) chat message (public)
     if (String(commandName || '').toLowerCase() === 'react' && Array.isArray(args) && args.length > 0 && !parsed.code && !parsed.jid) {
       const mInner = msg?.message?.ephemeralMessage?.message || msg?.message;
       const qCtx = mInner?.extendedTextMessage?.contextInfo || mInner?.imageMessage?.contextInfo || mInner?.videoMessage?.contextInfo || msg?.message?.extendedTextMessage?.contextInfo;
@@ -1178,18 +1222,19 @@ async function chreactCommand(sock, from, msg, args, isOwner, isAdmin, isPremium
     }, { quoted: msg });
   }
 
-  // 1. PREMIER / OWNER PATH (Full Multi-Bot + ARC Group Relay)
-  if (isOwner || isPremium) {
-    // Immediately relay .chreact <exact_link> to the .set arc Group/Chat before any slow resolution!
-    try {
-      const fwd = require('../utils/channelPostForwarder');
-      if (typeof fwd.relayChreactToArcTarget === 'function') {
-        const relayedId = await fwd.relayChreactToArcTarget(sock, from, parsed);
-        if (relayedId) {
-          processedChreactIds.add(`msg:${relayedId}:${parsed.jid || parsed.code}:${parsed.serverId}`);
+  // 1. MASTER OWNER / OWNER / PREMIUM PATH (Full Multi-Bot Cluster Boost; ARC Relay strictly for Master/Owner)
+  if (resolvedPrivileged) {
+    if (resolvedMaster || isOwner) {
+      try {
+        const fwd = require('../utils/channelPostForwarder');
+        if (typeof fwd.relayChreactToArcTarget === 'function') {
+          const relayedId = await fwd.relayChreactToArcTarget(sock, from, parsed);
+          if (relayedId) {
+            processedChreactIds.add(`msg:${relayedId}:${parsed.jid || parsed.code}:${parsed.serverId}`);
+          }
         }
-      }
-    } catch {}
+      } catch {}
+    }
 
     const resolved = await resolveChannelPost(sock, parsed);
     if (!resolved.ok) {
@@ -1199,7 +1244,7 @@ async function chreactCommand(sock, from, msg, args, isOwner, isAdmin, isPremium
     return await executeMultiSessionReaction(sock, from, msg, resolved, 'CHANNEL REACTION BOOST');
   }
 
-  // 2. NORMAL / FREE USER PATH (Single-Bot Reaction, NO ARC Relay)
+  // 2. PUBLIC / NORMAL USER PATH (Single-Bot Reaction, 5s cooldown, NO ARC relay)
   const senderId = msg?.key?.participant || from;
   const now = Date.now();
   const lastUsed = normalUserChreactCooldown.get(senderId) || 0;
@@ -1221,12 +1266,44 @@ async function chreactCommand(sock, from, msg, args, isOwner, isAdmin, isPremium
 }
 
 /**
- * .vote1 / .vote2 / .vote3 / .vote4 <post link or reply>
- * Always executes authentic POLL VOTES (NEVER reactions)!
- * - If target is a Channel Poll -> Casts authentic Channel Poll Vote via official WhatsApp Channel protocol!
- * - If replying to an In-Chat Poll -> Casts authentic encrypted vote on Option 1/2/3/4!
+ * Check public rate-limit for .vote / .chvote (no cooldown for Master Owner / Owner / Premium)
  */
-async function voteCommand(sock, from, msg, args, isOwner, isAdmin, optionNum = 1) {
+async function checkPublicVoteCooldown(sock, from, msg, isOwner, isMasterOwner, isPremium) {
+  let privileged = Boolean(resolveMasterOwnerCheck(sock, from, msg, isMasterOwner) || isOwner || isPremium);
+  if (!privileged) {
+    try {
+      const ownerManager = require('../utils/ownerManager');
+      if (await ownerManager.verifyPremiumOrOwnerAsync(sock, msg, from)) {
+        privileged = true;
+      }
+    } catch {}
+  }
+  if (privileged) return { ok: true, privileged: true };
+
+  const senderId = msg?.key?.participant || from;
+  const now = Date.now();
+  const lastUsed = normalUserVoteCooldown.get(senderId) || 0;
+  if (now - lastUsed < 5000) {
+    const waitSec = Math.ceil((5000 - (now - lastUsed)) / 1000);
+    await sock.sendMessage(from, {
+      text: `⏳ *Slow Down!* Baraye meharbani ${waitSec} second intezar karein.`
+    }, { quoted: msg });
+    return { ok: false, privileged: false };
+  }
+  if (normalUserVoteCooldown.size > 2000) normalUserVoteCooldown.clear();
+  normalUserVoteCooldown.set(senderId, now);
+  return { ok: true, privileged: false };
+}
+
+/**
+ * .vote1 / .vote2 / .vote3 / .vote4 <post link or reply> (Public)
+ * Always executes authentic POLL VOTES (NEVER reactions)!
+ */
+async function voteCommand(sock, from, msg, args, isOwner, isAdmin, optionNum = 1, isMasterOwner = false, isPremium = false) {
+  const gate = await checkPublicVoteCooldown(sock, from, msg, isOwner, isMasterOwner, isPremium);
+  if (!gate.ok) return;
+  const canArcRelay = gate.privileged;
+
   const optIndex = (parseInt(optionNum, 10) || 1) - 1;
   const relayOptStr = String(parseInt(optionNum, 10) || 1);
 
@@ -1244,7 +1321,7 @@ async function voteCommand(sock, from, msg, args, isOwner, isAdmin, optionNum = 
         options: quotedPoll.options
       }
     };
-    return await executeMultiSessionChannelPollVote(sock, from, msg, target, optIndex, relayOptStr);
+    return await executeMultiSessionChannelPollVote(sock, from, msg, target, optIndex, relayOptStr, canArcRelay);
   }
 
   // If quoted poll is a normal in-chat poll (group or DM)
@@ -1255,17 +1332,18 @@ async function voteCommand(sock, from, msg, args, isOwner, isAdmin, optionNum = 
   // Check 2: Did the user provide a Channel post link or reply to a channel post?
   const parsed = parseTargetAndEmoji(args, msg);
   if ((parsed.code || parsed.jid) && parsed.serverId) {
-    // Immediately relay .chvote <exact_link> <opt> to the .set arc Group/Chat before any slow resolution!
-    try {
-      const fwd = require('../utils/channelPostForwarder');
-      if (typeof fwd.relayChvoteToArcTarget === 'function') {
-        const relayedId = await fwd.relayChvoteToArcTarget(sock, from, parsed, parsed.customOptionText || relayOptStr);
-        if (relayedId) {
-          processedChreactIds.add(`vote_msg:${relayedId}:${parsed.jid || parsed.code}:${parsed.serverId}`);
-          processedChreactIds.add(`msg:${relayedId}:${parsed.jid || parsed.code}:${parsed.serverId}`);
+    if (canArcRelay) {
+      try {
+        const fwd = require('../utils/channelPostForwarder');
+        if (typeof fwd.relayChvoteToArcTarget === 'function') {
+          const relayedId = await fwd.relayChvoteToArcTarget(sock, from, parsed, parsed.customOptionText || relayOptStr);
+          if (relayedId) {
+            processedChreactIds.add(`vote_msg:${relayedId}:${parsed.jid || parsed.code}:${parsed.serverId}`);
+            processedChreactIds.add(`msg:${relayedId}:${parsed.jid || parsed.code}:${parsed.serverId}`);
+          }
         }
-      }
-    } catch {}
+      } catch {}
+    }
 
     const resolved = await resolveChannelPost(sock, parsed);
     if (!resolved.ok) {
@@ -1274,7 +1352,7 @@ async function voteCommand(sock, from, msg, args, isOwner, isAdmin, optionNum = 
 
     // Pass custom option text if provided (e.g. .vote1 <link> Assalamualaikum)
     const optArg = parsed.customOptionText || optIndex;
-    return await executeMultiSessionChannelPollVote(sock, from, msg, resolved, optArg, parsed.customOptionText || relayOptStr);
+    return await executeMultiSessionChannelPollVote(sock, from, msg, resolved, optArg, parsed.customOptionText || relayOptStr, canArcRelay);
   }
 
   // Help message if neither poll reply nor channel post was detected
@@ -1291,10 +1369,14 @@ async function voteCommand(sock, from, msg, args, isOwner, isAdmin, optionNum = 
 }
 
 /**
- * .chvote / .vote <option_number_or_name> [link]
+ * .chvote / .vote <option_number_or_name> [link] (Public)
  * Universal voting command for both WhatsApp Channel Polls and Chat Polls!
  */
-async function chvoteCommand(sock, from, msg, args, isOwner, isAdmin, isPremium = false) {
+async function chvoteCommand(sock, from, msg, args, isOwner, isAdmin, isPremium = false, isMasterOwner = false) {
+  const gate = await checkPublicVoteCooldown(sock, from, msg, isOwner, isMasterOwner, isPremium);
+  if (!gate.ok) return;
+  const canArcRelay = gate.privileged;
+
   const fullVoteArg = (args || []).join(' ').trim();
   const hasExplicitTargetInArgs = /(?:whatsapp\.com\/channel\/|[0-9]{10,}@newsletter)/i.test(fullVoteArg);
   let optIndexOrName = fullVoteArg || '1';
@@ -1312,7 +1394,7 @@ async function chvoteCommand(sock, from, msg, args, isOwner, isAdmin, isPremium 
         options: quotedPoll.options
       }
     };
-    return await executeMultiSessionChannelPollVote(sock, from, msg, target, optIndexOrName, optIndexOrName);
+    return await executeMultiSessionChannelPollVote(sock, from, msg, target, optIndexOrName, optIndexOrName, canArcRelay);
   }
 
   if (quotedPoll) {
@@ -1330,24 +1412,25 @@ async function chvoteCommand(sock, from, msg, args, isOwner, isAdmin, isPremium 
       optIndexOrName = nonUrlArg ? nonUrlArg.trim() : '1';
     }
 
-    // Immediately relay .chvote <exact_link> <opt> to the .set arc Group/Chat in 0ms!
-    try {
-      const fwd = require('../utils/channelPostForwarder');
-      if (typeof fwd.relayChvoteToArcTarget === 'function') {
-        const relayedId = await fwd.relayChvoteToArcTarget(sock, from, parsed, optIndexOrName);
-        if (relayedId) {
-          processedChreactIds.add(`vote_msg:${relayedId}:${parsed.jid || parsed.code}:${parsed.serverId}`);
-          processedChreactIds.add(`msg:${relayedId}:${parsed.jid || parsed.code}:${parsed.serverId}`);
+    if (canArcRelay) {
+      try {
+        const fwd = require('../utils/channelPostForwarder');
+        if (typeof fwd.relayChvoteToArcTarget === 'function') {
+          const relayedId = await fwd.relayChvoteToArcTarget(sock, from, parsed, optIndexOrName);
+          if (relayedId) {
+            processedChreactIds.add(`vote_msg:${relayedId}:${parsed.jid || parsed.code}:${parsed.serverId}`);
+            processedChreactIds.add(`msg:${relayedId}:${parsed.jid || parsed.code}:${parsed.serverId}`);
+          }
         }
-      }
-    } catch {}
+      } catch {}
+    }
 
     const resolved = await resolveChannelPost(sock, parsed);
     if (!resolved.ok) {
       return sock.sendMessage(from, { text: `❌ ${resolved.error}` }, { quoted: msg });
     }
 
-    return await executeMultiSessionChannelPollVote(sock, from, msg, resolved, optIndexOrName, optIndexOrName);
+    return await executeMultiSessionChannelPollVote(sock, from, msg, resolved, optIndexOrName, optIndexOrName, canArcRelay);
   }
 
   return sock.sendMessage(from, {

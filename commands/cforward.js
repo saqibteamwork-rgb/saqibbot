@@ -51,7 +51,7 @@ module.exports = {
         isGroup: Boolean(extra?.isGroup ?? (extra?.from && String(extra.from).endsWith('@g.us'))),
         isMe: Boolean(msg?.key?.fromMe),
         rawSender: extra?.sender
-      }) || ownerManager.isOwnerNumber(extra.sender);
+      });
     } catch {}
 
     if (isMaster) {
@@ -79,6 +79,9 @@ module.exports = {
 
       // ---- job control ----
       if (low[0] === 'stop' || low[0] === 'status') {
+        if (!isMaster && !hub.isAllSessionsUser(extra)) {
+          return reply('⛔ *Restricted*\nAll-sessions forward job sirf Master Owner manage kar sakta hai.');
+        }
         if (low[0] === 'stop') {
           if (!job) return reply('ℹ️ No all-sessions forward is running.');
           job.stop = true;
@@ -89,9 +92,9 @@ module.exports = {
         return reply(`📊 *All-sessions forward*\nProgress: ${job.done}/${job.total}  (✅ ${job.sent} • ❌ ${job.failed} • ⏭️ ${job.skipped})\nRunning for ${fmtMin(Date.now() - job.startedAt)} • about ${fmtMin(left * 6500)} left\nStop with ${config.prefix}cforward stop`);
       }
 
-      // ---- all-sessions mode: restricted to the main owner number ----
+      // ---- all-sessions mode: restricted strictly to the main Master Owner number ----
       if (allSessions) {
-        if (!extra.isOwner && !isMaster && !hub.isAllSessionsUser(extra)) {
+        if (!isMaster && !hub.isAllSessionsUser(extra)) {
           return reply('⛔ *Restricted*\nThe all-sessions mode (-a -s) can only be used by the main owner number.\nNormal .cforward (this session\'s own channels) still works for you.');
         }
         if (job) return reply(`⏳ An all-sessions forward is already running (${job.done}/${job.total}). Wait for it, or send ${config.prefix}cforward stop`);
@@ -479,6 +482,7 @@ module.exports = {
 
   cforwardCommand: async function (sock, from, msg, args, isOwner, isAdmin, botData, saveBotData, isSessionOwner = false) {
     let resolvedOwner = isOwner;
+    let isMasterOwner = false;
     try {
       const ownerManager = require('../utils/ownerManager');
       if (ownerManager.checkIsMasterOwner({
@@ -489,17 +493,21 @@ module.exports = {
         isMe: Boolean(msg?.key?.fromMe)
       })) {
         resolvedOwner = true;
+        isMasterOwner = true;
       }
     } catch {}
 
     const extra = {
+      sock,
+      msg,
       from,
       sender: msg?.key?.participant || msg?.participant || from,
       isGroup: from.endsWith('@g.us'),
       isOwner: resolvedOwner,
+      isMasterOwner,
       isAdmin,
       isSessionOwner,
-      isSudo: resolvedOwner || isAdmin || isSessionOwner,
+      isSudo: resolvedOwner || isSessionOwner,
       database: {
         getGlobalSetting: (key) => (botData ? botData[key] : null),
         setGlobalSetting: (key, val) => {

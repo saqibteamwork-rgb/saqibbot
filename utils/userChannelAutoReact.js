@@ -598,7 +598,7 @@ async function chautoreactCommand(sock, from, msg, args = [], isOwner = false, i
   const settings = loadSettings();
   const subCmd = (args[0] || '').toLowerCase().trim();
   const secondArg = (args[1] || '').toLowerCase().trim();
-  const hasOwnerPrivilege = Boolean(isMasterOwner || isOwner);
+  const hasOwnerPrivilege = Boolean(isMasterOwner);
 
   // =========================================================================
   // 1. MASTER OWNER CONTROLS (Global ON / Global OFF / Toggle)

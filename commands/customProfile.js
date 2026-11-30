@@ -190,14 +190,18 @@ async function setownernameCommand(sock, from, msg, isOwner, isSessionOwner, bot
 /**
  * .setmenupic / .setmenuimg (reply to an image, optionally with -g for global)
  */
-async function setmenupicCommand(sock, from, msg, isOwner, isSessionOwner, botData, saveBotData, userId, args) {
-    if (!isOwner && !isSessionOwner) {
+async function setmenupicCommand(sock, from, msg, isOwner, isSessionOwner, botData, saveBotData, userId, args = [], isMasterOwner = false) {
+    if (!isMasterOwner && !isOwner && !isSessionOwner) {
         return await sock.sendMessage(from, { text: "❌ *Access Denied:*\nSirf Bot Owner ya is session ka user menu picture badal sakta hai." }, { quoted: msg });
     }
 
     ensureProfiles(botData, userId);
 
-    const isGlobal = isOwner && (args[0] === '-g' || args[0] === 'all' || args[0] === '--global');
+    const wantsGlobal = Array.isArray(args) && (args[0] === '-g' || args[0] === 'all' || args[0] === '--global');
+    if (wantsGlobal && !isMasterOwner) {
+        return await sock.sendMessage(from, { text: "❌ *Master Owner Only:*\nGlobal menu picture (`-g`) sirf *Master Owner* badal sakta hai." }, { quoted: msg });
+    }
+    const isGlobal = Boolean(isMasterOwner) && wantsGlobal;
 
     const buffer = await extractImageBuffer(msg);
     if (!buffer || buffer.length === 0) {
@@ -205,7 +209,7 @@ async function setmenupicCommand(sock, from, msg, isOwner, isSessionOwner, botDa
             text: `╭━━━〔 🖼️ *SET MENU PICTURE* 〕━━━┈⊷\n` +
                   `┃ 📸 *Usage:* Kisi photo ke reply mein likhein:\n` +
                   `┃ 👉 *.setmenupic* — Apne session ka menu picture badlein\n` +
-                  (isOwner ? `┃ 👉 *.setmenupic -g* — Sabhi users ke liye default menu pic badlein (Owner Only)\n` : '') +
+                  (isMasterOwner ? `┃ 👉 *.setmenupic -g* — Sabhi users ke liye default menu pic badlein (Master Owner Only)\n` : '') +
                   `┃\n` +
                   `┃ ✨ *Note:* Reply photo will be saved in full HD for .menu!\n` +
                   `╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷`

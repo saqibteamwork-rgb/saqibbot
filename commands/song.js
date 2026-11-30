@@ -4,6 +4,7 @@ const fs = require('fs').promises;
 const path = require('path');
 const { toAudio } = require('../lib/converter');
 const { ytdlAuto } = require('../lib/ytdlScraper');
+const { downloadMediaBuffer } = require('./yt');
 
 const AXIOS_DEFAULTS = {
     timeout: 60000,
@@ -107,7 +108,7 @@ async function songCommand(sock, chatId, message) {
         const apiMethods = [
             { name: 'MultiSourceYTDL', method: async () => {
                 const r = await ytdlAuto(video.url, 'mp3');
-                if (r && r.status && r.download_url) return { download: r.download_url, title: r.title };
+                if (r && r.status && r.download_url) return { download: r.download_url, title: r.title, headers: r.headers || null };
                 throw new Error('MultiSource ytdl failed');
             }},
             { name: 'EliteProTech', method: () => getEliteProTechDownloadByUrl(video.url) },
@@ -134,21 +135,14 @@ async function songCommand(sock, chatId, message) {
                     : video.title;
                 
                 if (!audioUrl) continue;
-                
-                const audioResponse = await axios.get(audioUrl, {
-                    responseType: 'arraybuffer',
-                    timeout: 120000,
-                    headers: {
-                        'User-Agent': 'Mozilla/5.0',
-                        'Accept': '*/*'
-                    }
-                });
-                audioBuffer = Buffer.from(audioResponse.data);
-                
-                if (audioBuffer && audioBuffer.length > 0) {
-                    downloadSuccess = true;
-                    break;
+
+                const buf = await downloadMediaBuffer(audioUrl, 120000, audioData.headers);
+                if (!buf || buf.length <= 5000) {
+                    throw new Error(`Invalid or empty audio response from ${apiMethod.name}`);
                 }
+                audioBuffer = buf;
+                downloadSuccess = true;
+                break;
             } catch (err) {
                 console.log(`${apiMethod.name} failed:`, err.message);
             }

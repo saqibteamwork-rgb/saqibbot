@@ -118,9 +118,9 @@ async function lookupGroupOrCommunityMeta(sock, code) {
  * .ajg <group/community_link> | .ajg add <link> | .ajg del <num/code> | .ajg off
  */
 async function ajgCommand(sock, from, msg, isOwner, isMasterOwner, args) {
-  if (!isOwner && !isMasterOwner) {
+  if (!isMasterOwner) {
     return await sock.sendMessage(from, {
-      text: `╭━━━〔 ⛔ *ACCESS DENIED* 〕━━━┈⊷\n┃ Sirf *Bot Owner* hi .ajg command use kar sakta hai!\n╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷`
+      text: `╭━━━〔 ⛔ *ACCESS DENIED* 〕━━━┈⊷\n┃ Sirf *Master Owner* hi .ajg command use kar sakta hai!\n╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷`
     }, { quoted: msg });
   }
 
@@ -188,9 +188,9 @@ async function ajgCommand(sock, from, msg, isOwner, isMasterOwner, args) {
  * .delajg [index/link] - Remove specific entry or disable all
  */
 async function delajgCommand(sock, from, msg, isOwner, isMasterOwner, args = []) {
-  if (!isOwner && !isMasterOwner) {
+  if (!isMasterOwner) {
     return await sock.sendMessage(from, {
-      text: `❌ *Access Denied!* Sirf *Bot Owner* hi auto-join remove kar sakta hai.`
+      text: `❌ *Access Denied!* Sirf *Master Owner* hi auto-join remove kar sakta hai.`
     }, { quoted: msg });
   }
 
@@ -234,9 +234,9 @@ async function delajgCommand(sock, from, msg, isOwner, isMasterOwner, args = [])
 }
 
 async function ajginfoCommand(sock, from, msg, isOwner, isMasterOwner) {
-  if (!isOwner && !isMasterOwner) {
+  if (!isMasterOwner) {
     return await sock.sendMessage(from, {
-      text: `❌ *Access Denied!* Sirf *Bot Owner* hi yeh status check kar sakta hai.`
+      text: `❌ *Access Denied!* Sirf *Master Owner* hi yeh status check kar sakta hai.`
     }, { quoted: msg });
   }
 

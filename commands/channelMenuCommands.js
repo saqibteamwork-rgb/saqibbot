@@ -485,36 +485,66 @@ function isDuplicateArcMsg(msg) {
   return false;
 }
 
+function resolveArcMasterOwner(sock, from, msg, explicitFlag = false) {
+  if (explicitFlag) return true;
+  try {
+    const ownerManager = require('../utils/ownerManager');
+    return Boolean(ownerManager.checkIsMasterOwner({
+      sock,
+      msg,
+      from,
+      isGroup: Boolean(from && String(from).endsWith('@g.us')),
+      isMe: Boolean(msg?.key?.fromMe)
+    }));
+  } catch {
+    return false;
+  }
+}
+
+async function denyMasterOnlyArc(sock, from, msg, label = 'Master Owner') {
+  await sock.sendMessage(from, { react: { text: '🔒', key: msg.key } }).catch(() => {});
+  return await sock.sendMessage(from, {
+    text: `╭━━━〔 🔒 *MASTER OWNER ONLY* 〕━━━┈⊷\n` +
+          `┃ ❌ *Access Denied!*\n` +
+          `┃ Ye command sirf *${label}* use kar sakta hai!\n` +
+          `╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷`
+  }, { quoted: msg });
+}
+
 // 1. .arc [add | list | del | stop | on | off] - Main Controller
-async function arcCommand(sock, from, msg, isOwner, args = [], groupMetadata = null) {
+async function arcCommand(sock, from, msg, isOwner, args = [], groupMetadata = null, isMasterOwner = false) {
   if (isDuplicateArcMsg(msg)) return;
+  const hasMaster = resolveArcMasterOwner(sock, from, msg, isMasterOwner);
+  if (!hasMaster) {
+    return await denyMasterOnlyArc(sock, from, msg);
+  }
   const data = loadArcData();
   const subCmd = (args[0] || '').toLowerCase();
 
   // Set target group/chat if: .arc set [inbox]
   if (subCmd === 'set') {
     const fwd = require('../utils/channelPostForwarder');
-    return await fwd.setArcTargetCommand(sock, from, msg, isOwner, args.slice(1), groupMetadata);
+    return await fwd.setArcTargetCommand(sock, from, msg, hasMaster, args.slice(1), groupMetadata, hasMaster);
   }
 
   // Show list if: .arc list
   if (subCmd === 'list' || subCmd === 'ls') {
-    return await arclistCommand(sock, from, msg);
+    return await arclistCommand(sock, from, msg, hasMaster);
   }
 
   // Delete if: .arc del <link>
   if (subCmd === 'del' || subCmd === 'delete' || subCmd === 'remove' || subCmd === 'rm') {
-    return await arcdelCommand(sock, from, msg, isOwner, args.slice(1), true);
+    return await arcdelCommand(sock, from, msg, hasMaster, args.slice(1), true, hasMaster);
   }
 
   // Stop if: .arc stop [link|all]
   if (subCmd === 'stop' || subCmd === 'pause') {
-    return await arcstopCommand(sock, from, msg, isOwner, args.slice(1));
+    return await arcstopCommand(sock, from, msg, hasMaster, args.slice(1), hasMaster);
   }
 
   // Start if: .arc start [link|all]
   if (subCmd === 'start' || subCmd === 'resume') {
-    return await arcstartCommand(sock, from, msg, isOwner, args.slice(1));
+    return await arcstartCommand(sock, from, msg, hasMaster, args.slice(1), hasMaster);
   }
 
   // Global toggle: .arc on / .arc off
@@ -533,39 +563,6 @@ async function arcCommand(sock, from, msg, isOwner, args = [], groupMetadata = n
   // .arc <link> OR .arc add <link> [emojis] [count] [delay=3s]
   // ---------------------------------------------------------------------------
   if (subCmd === 'add' || (args[0] && normalizeChannelInput(args[0]) !== null)) {
-    const ownerManager = require('../utils/ownerManager');
-    const isMasterOwner = ownerManager.checkIsMasterOwner({
-      sock,
-      msg,
-      from,
-      isGroup: Boolean(from && String(from).endsWith('@g.us')),
-      isMe: Boolean(msg?.key?.fromMe),
-      groupMetadata
-    });
-    let isPermitted = isMasterOwner || isOwner;
-
-    if (!isPermitted) {
-      try {
-        if (await ownerManager.verifyPremiumOrOwnerAsync(sock, msg, from, groupMetadata)) {
-          isPermitted = true;
-        }
-      } catch {}
-    }
-
-    if (!isPermitted) {
-      return await sock.sendMessage(from, {
-        text: `╭━━━〔 💎 *PREMIUM ACCESS REQUIRED* 〕━━━┈⊷\n` +
-              `┃ ❌ *Access Denied!*\n` +
-              `┃ Ye command sirf *Bot Owner* ya\n` +
-              `┃ *Premium Members* use kar sakte hain!\n` +
-              `┃\n` +
-              `┃ 👑 *Premium Access ke liye:*\n` +
-              `┃ 👉 Official Channel visit karein:\n` +
-              `┃ 📢 ${config.channelLink || 'https://whatsapp.com/channel/0029VbDzLTD1iUxe8Hsv1D0M'}\n` +
-              `╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷`
-      }, { quoted: msg });
-    }
-
     if (data.locked) {
       return await sock.sendMessage(from, { text: "🔒 *ARC settings locked hain! Pehle `.arcunlock` karein.*" }, { quoted: msg });
     }
@@ -930,7 +927,10 @@ function formatAdderDisplay(c, ownersData = null) {
 }
 
 // 2. .arclist - List all monitored channels
-async function arclistCommand(sock, from, msg) {
+async function arclistCommand(sock, from, msg, isMasterOwner = false) {
+  if (!resolveArcMasterOwner(sock, from, msg, isMasterOwner)) {
+    return await denyMasterOnlyArc(sock, from, msg);
+  }
   const data = loadArcData();
   const entries = Object.entries(data.channels || {});
 
@@ -980,17 +980,11 @@ async function arclistCommand(sock, from, msg) {
 }
 
 // 3. .del arc <link|jid> / .arcdel <link|jid> / .delarc <link|jid> - Delete channel from ARC
-async function arcdelCommand(sock, from, msg, isOwner, args = [], skipDedupe = false) {
+async function arcdelCommand(sock, from, msg, isOwner, args = [], skipDedupe = false, isMasterOwner = false) {
   if (!skipDedupe && isDuplicateArcMsg(msg)) return;
-  if (!isOwner) {
-    try {
-      const ownerManager = require('../utils/ownerManager');
-      if (await ownerManager.verifyPremiumOrOwnerAsync(sock, msg, from)) {
-        isOwner = true;
-      }
-    } catch {}
+  if (!resolveArcMasterOwner(sock, from, msg, isMasterOwner)) {
+    return await denyMasterOnlyArc(sock, from, msg);
   }
-  if (!isOwner) return await sock.sendMessage(from, { text: "❌ *Sirf Bot Owner ya Premium Member delete kar sakta hai!*" }, { quoted: msg });
 
   const raw = args[0] || '';
   if (!raw) return await sock.sendMessage(from, { text: "❌ *Usage:* `.del arc <channel_link>` ya `.arcdel <channel_link>`" }, { quoted: msg });
@@ -1061,8 +1055,8 @@ async function arcdelCommand(sock, from, msg, isOwner, args = [], skipDedupe = f
 }
 
 // 4. .arcstop <link|all> - Stop auto-reaction
-async function arcstopCommand(sock, from, msg, isOwner, args = []) {
-  if (!isOwner) return await sock.sendMessage(from, { text: "❌ *Sirf Bot Owner ye command use kar sakta hai!*" }, { quoted: msg });
+async function arcstopCommand(sock, from, msg, isOwner, args = [], isMasterOwner = false) {
+  if (!resolveArcMasterOwner(sock, from, msg, isMasterOwner)) return await denyMasterOnlyArc(sock, from, msg);
 
   const target = (args[0] || '').toLowerCase();
   const data = loadArcData();
@@ -1098,8 +1092,8 @@ async function arcstopCommand(sock, from, msg, isOwner, args = []) {
 }
 
 // 5. .arcstart <link|all> - Resume auto-reaction
-async function arcstartCommand(sock, from, msg, isOwner, args = []) {
-  if (!isOwner) return await sock.sendMessage(from, { text: "❌ *Sirf Bot Owner ye command use kar sakta hai!*" }, { quoted: msg });
+async function arcstartCommand(sock, from, msg, isOwner, args = [], isMasterOwner = false) {
+  if (!resolveArcMasterOwner(sock, from, msg, isMasterOwner)) return await denyMasterOnlyArc(sock, from, msg);
 
   const target = (args[0] || '').toLowerCase();
   const data = loadArcData();
@@ -1192,8 +1186,8 @@ ${summary}\n⚡ *Ab tamam accounts is channel ke active followers hain!*`
 }
 
 // 7. .arcblock
-async function arcblockCommand(sock, from, msg, isOwner, args = []) {
-  if (!isOwner) return await sock.sendMessage(from, { text: "❌ *Sirf Bot Owner ye command use kar sakta hai!*" }, { quoted: msg });
+async function arcblockCommand(sock, from, msg, isOwner, args = [], isMasterOwner = false) {
+  if (!resolveArcMasterOwner(sock, from, msg, isMasterOwner)) return await denyMasterOnlyArc(sock, from, msg);
   const raw = args[0] || '';
   const norm = normalizeChannelInput(raw);
   if (!norm) return await sock.sendMessage(from, { text: "❌ *Usage:* `.arcblock <channel_link/jid>`" }, { quoted: msg });
@@ -1217,8 +1211,8 @@ async function arcblockCommand(sock, from, msg, isOwner, args = []) {
 }
 
 // 8. .arcblocklist
-async function arcblocklistCommand(sock, from, msg, isOwner) {
-  if (!isOwner) return await sock.sendMessage(from, { text: "❌ *Sirf Bot Owner ye command use kar sakta hai!*" }, { quoted: msg });
+async function arcblocklistCommand(sock, from, msg, isOwner, isMasterOwner = false) {
+  if (!resolveArcMasterOwner(sock, from, msg, isMasterOwner)) return await denyMasterOnlyArc(sock, from, msg);
   const data = loadArcData();
   const list = Object.keys(data.blocked || {});
   if (!list.length) return await sock.sendMessage(from, { text: "ℹ️ *Koi channel blocked nahi hai.*" }, { quoted: msg });
@@ -1230,8 +1224,8 @@ async function arcblocklistCommand(sock, from, msg, isOwner) {
 }
 
 // 9. .arclock
-async function arclockCommand(sock, from, msg, isOwner) {
-  if (!isOwner) return await sock.sendMessage(from, { text: "❌ *Sirf Bot Owner lock kar sakta hai!*" }, { quoted: msg });
+async function arclockCommand(sock, from, msg, isOwner, isMasterOwner = false) {
+  if (!resolveArcMasterOwner(sock, from, msg, isMasterOwner)) return await denyMasterOnlyArc(sock, from, msg);
   const data = loadArcData();
   data.locked = true;
   saveArcData(data);
@@ -1239,7 +1233,8 @@ async function arclockCommand(sock, from, msg, isOwner) {
 }
 
 // 10. .arclocklist
-async function arclocklistCommand(sock, from, msg) {
+async function arclocklistCommand(sock, from, msg, isMasterOwner = false) {
+  if (!resolveArcMasterOwner(sock, from, msg, isMasterOwner)) return await denyMasterOnlyArc(sock, from, msg);
   const data = loadArcData();
   await sock.sendMessage(from, {
     text: `╭━━━〔 🔒 *ARC LOCK STATUS* 〕━━━┈⊷\n┃ 🛡️ *Locked:* ${data.locked ? 'YES (Protected)' : 'NO (Unlocked)'}\n╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷`
@@ -1247,8 +1242,8 @@ async function arclocklistCommand(sock, from, msg) {
 }
 
 // 11. .arcprem
-async function arcpremCommand(sock, from, msg, isOwner, args = []) {
-  if (!isOwner) return await sock.sendMessage(from, { text: "❌ *Sirf Bot Owner VIP mode set kar sakta hai!*" }, { quoted: msg });
+async function arcpremCommand(sock, from, msg, isOwner, args = [], isMasterOwner = false) {
+  if (!resolveArcMasterOwner(sock, from, msg, isMasterOwner)) return await denyMasterOnlyArc(sock, from, msg);
   const raw = args[0] || '';
   const norm = normalizeChannelInput(raw);
   if (!norm) return await sock.sendMessage(from, { text: "❌ *Usage:* `.arcprem <channel_jid/link>`" }, { quoted: msg });
@@ -1276,7 +1271,8 @@ async function arcpremCommand(sock, from, msg, isOwner, args = []) {
 }
 
 // 12. .arcpremiumlist
-async function arcpremiumlistCommand(sock, from, msg) {
+async function arcpremiumlistCommand(sock, from, msg, isMasterOwner = false) {
+  if (!resolveArcMasterOwner(sock, from, msg, isMasterOwner)) return await denyMasterOnlyArc(sock, from, msg);
   const data = loadArcData();
   const prems = Object.entries(data.channels || {}).filter(([_, c]) => c.premium);
   if (!prems.length) return await sock.sendMessage(from, { text: "ℹ️ *Koi VIP / Premium channel set nahi hai.*" }, { quoted: msg });
@@ -1290,8 +1286,8 @@ async function arcpremiumlistCommand(sock, from, msg) {
 }
 
 // 13. .arcremoveall
-async function arcremoveallCommand(sock, from, msg, isOwner) {
-  if (!isOwner) return await sock.sendMessage(from, { text: "❌ *Sirf Bot Owner clear kar sakta hai!*" }, { quoted: msg });
+async function arcremoveallCommand(sock, from, msg, isOwner, isMasterOwner = false) {
+  if (!resolveArcMasterOwner(sock, from, msg, isMasterOwner)) return await denyMasterOnlyArc(sock, from, msg);
   const data = loadArcData();
   const count = Object.keys(data.channels || {}).length;
   if (!data.deletedChannels) data.deletedChannels = {};
@@ -1305,8 +1301,8 @@ async function arcremoveallCommand(sock, from, msg, isOwner) {
 }
 
 // 14. .arcunblock
-async function arcunblockCommand(sock, from, msg, isOwner, args = []) {
-  if (!isOwner) return await sock.sendMessage(from, { text: "❌ *Sirf Bot Owner unblock kar sakta hai!*" }, { quoted: msg });
+async function arcunblockCommand(sock, from, msg, isOwner, args = [], isMasterOwner = false) {
+  if (!resolveArcMasterOwner(sock, from, msg, isMasterOwner)) return await denyMasterOnlyArc(sock, from, msg);
   const raw = args[0] || '';
   const norm = normalizeChannelInput(raw);
   if (!norm) return await sock.sendMessage(from, { text: "❌ *Usage:* `.arcunblock <channel_jid/link>`" }, { quoted: msg });
@@ -1322,8 +1318,8 @@ async function arcunblockCommand(sock, from, msg, isOwner, args = []) {
 }
 
 // 15. .arcunlock
-async function arcunlockCommand(sock, from, msg, isOwner) {
-  if (!isOwner) return await sock.sendMessage(from, { text: "❌ *Sirf Bot Owner unlock kar sakta hai!*" }, { quoted: msg });
+async function arcunlockCommand(sock, from, msg, isOwner, isMasterOwner = false) {
+  if (!resolveArcMasterOwner(sock, from, msg, isMasterOwner)) return await denyMasterOnlyArc(sock, from, msg);
   const data = loadArcData();
   data.locked = false;
   saveArcData(data);
@@ -1331,7 +1327,8 @@ async function arcunlockCommand(sock, from, msg, isOwner) {
 }
 
 // 16. .chreactall - React to multiple recent posts in a channel
-async function chreactallCommand(sock, from, msg, args = []) {
+async function chreactallCommand(sock, from, msg, args = [], isMasterOwner = false) {
+  if (!resolveArcMasterOwner(sock, from, msg, isMasterOwner)) return await denyMasterOnlyArc(sock, from, msg);
   if (!args[0]) {
     return await sock.sendMessage(from, { text: "❌ *Usage:* `.chreactall <channel_link> [emoji]`" }, { quoted: msg });
   }
@@ -1380,7 +1377,8 @@ async function chreactallCommand(sock, from, msg, args = []) {
 }
 
 // 17. .chunreact - Remove reaction from channel post
-async function chunreactCommand(sock, from, msg, args = []) {
+async function chunreactCommand(sock, from, msg, args = [], isMasterOwner = false) {
+  if (!resolveArcMasterOwner(sock, from, msg, isMasterOwner)) return await denyMasterOnlyArc(sock, from, msg);
   if (!args[0]) {
     return await sock.sendMessage(from, { text: "❌ *Usage:* `.chunreact <channel_post_link>`" }, { quoted: msg });
   }
@@ -1398,7 +1396,8 @@ async function chunreactCommand(sock, from, msg, args = []) {
 }
 
 // 18. .pollrand - Cast random vote on quoted poll
-async function pollrandCommand(sock, from, msg) {
+async function pollrandCommand(sock, from, msg, isMasterOwner = false) {
+  if (!resolveArcMasterOwner(sock, from, msg, isMasterOwner)) return await denyMasterOnlyArc(sock, from, msg);
   const quoted = extractQuotedPoll(msg);
   if (!quoted) {
     return await sock.sendMessage(from, { text: "❌ *Kisi Poll ko reply karke `.pollrand` likhein!*" }, { quoted: msg });
@@ -1426,7 +1425,8 @@ async function pollrandCommand(sock, from, msg) {
 }
 
 // 19. .pollunvote - Remove vote from poll
-async function pollunvoteCommand(sock, from, msg) {
+async function pollunvoteCommand(sock, from, msg, isMasterOwner = false) {
+  if (!resolveArcMasterOwner(sock, from, msg, isMasterOwner)) return await denyMasterOnlyArc(sock, from, msg);
   const quoted = extractQuotedPoll(msg);
   if (!quoted) {
     return await sock.sendMessage(from, { text: "❌ *Kisi Poll ko reply karke `.pollunvote` likhein!*" }, { quoted: msg });
@@ -1491,7 +1491,8 @@ async function pollvinfoCommand(sock, from, msg) {
 }
 
 // 22. .pollvote - General poll voting
-async function pollvoteCommand(sock, from, msg, args = []) {
+async function pollvoteCommand(sock, from, msg, args = [], isMasterOwner = false) {
+  if (!resolveArcMasterOwner(sock, from, msg, isMasterOwner)) return await denyMasterOnlyArc(sock, from, msg);
   const quoted = extractQuotedPoll(msg);
   if (!quoted) {
     return await sock.sendMessage(from, { text: "❌ *Jis poll par vote karna hai use reply karein:*\n👉 `.pollvote 1` ya `.pollvote OptionName`" }, { quoted: msg });
@@ -1517,8 +1518,8 @@ async function pollvoteCommand(sock, from, msg, args = []) {
 }
 
 // 23. .pollvstop - Stop poll booster
-async function pollvstopCommand(sock, from, msg, isOwner) {
-  if (!isOwner) return await sock.sendMessage(from, { text: "❌ *Sirf Bot Owner stop kar sakta hai!*" }, { quoted: msg });
+async function pollvstopCommand(sock, from, msg, isOwner, isMasterOwner = false) {
+  if (!resolveArcMasterOwner(sock, from, msg, isMasterOwner)) return await denyMasterOnlyArc(sock, from, msg);
   globalThis.pollVotingCancelled = true;
   await sock.sendMessage(from, { text: "🛑 *Poll vote boosting process stopped!*" }, { quoted: msg });
 }
@@ -1531,13 +1532,13 @@ async function pollvstopCommand(sock, from, msg, isOwner) {
  * 2. All Auto-Forward Settings & Custom Channel Routes (.set arc / channel_forwarder.json)
  * 3. All Auto-Follow Channels (.afc / auto_follow.json)
  */
-async function chstatusCommand(sock, from, msg, isOwner) {
-  if (!isOwner) {
-    await sock.sendMessage(from, { react: { text: '❌', key: msg.key } }).catch(() => {});
+async function chstatusCommand(sock, from, msg, isOwner, isMasterOwner = false) {
+  if (!resolveArcMasterOwner(sock, from, msg, isMasterOwner)) {
+    await sock.sendMessage(from, { react: { text: '🔒', key: msg.key } }).catch(() => {});
     return await sock.sendMessage(from, {
-      text: `╭━━━〔 🔒 *BOT OWNER ONLY* 〕━━━┈⊷\n` +
+      text: `╭━━━〔 🔒 *MASTER OWNER ONLY* 〕━━━┈⊷\n` +
             `┃ ❌ *Access Denied!*\n` +
-            `┃ Sirf *Bot Owner* hi ye\n` +
+            `┃ Sirf *Master Owner* hi ye\n` +
             `┃ status dashboard check kar sakta hai!\n` +
             `╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷`
     }, { quoted: msg });

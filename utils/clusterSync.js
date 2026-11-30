@@ -621,6 +621,23 @@ async function handleIncomingClusterAction(body, appLocals = {}) {
         case 'resolve_poll': {
             const { jid, serverId, code } = payload || {};
             if ((!jid && !code) || !serverId) throw new Error('Missing poll lookup parameters');
+            // Support in-chat Group/DM poll lookup (returns cached options + secretBase64 across servers)
+            if (!code && jid && !String(jid).endsWith('@newsletter')) {
+                try {
+                    const pollStore = require('./pollStore');
+                    const foundChatPoll = await (pollStore.getPollAsync ? pollStore.getPollAsync(serverId, jid) : Promise.resolve(pollStore.getPoll(serverId, jid))).catch(() => null);
+                    if (foundChatPoll && (foundChatPoll.options?.length || foundChatPoll.secretBase64)) {
+                        return {
+                            ok: true,
+                            jid,
+                            name: foundChatPoll.name || 'Poll',
+                            options: foundChatPoll.options || [],
+                            secretBase64: foundChatPoll.secretBase64 || null
+                        };
+                    }
+                } catch {}
+                return { ok: false, error: 'In-chat poll not cached on this node' };
+            }
             const targetJid = await resolveNumericNewsletterJid(jid, code);
             if (!targetJid) return { ok: false, error: 'Could not resolve channel JID' };
             const found = await resolveChannelPollLocally(targetJid, serverId);
@@ -1074,7 +1091,7 @@ async function resolveChannelPollLocally(jid, serverId) {
     let pollStore = null;
     try { pollStore = require('./pollStore'); } catch (_) {}
 
-    const cached = pollStore?.getPoll?.(serverId, jid);
+    const cached = await (pollStore?.getPollAsync ? pollStore.getPollAsync(serverId, jid) : Promise.resolve(pollStore?.getPoll?.(serverId, jid))).catch(() => null);
     if (cached?.options?.length) {
         return { name: cached.name || 'Channel Poll', options: cached.options };
     }
@@ -1083,44 +1100,9 @@ async function resolveChannelPollLocally(jid, serverId) {
     try { hub = require('./channelHub'); } catch (_) {}
     let activeSocks = [];
     try { activeSocks = global.ProBoySessionManager?.getActiveSocks?.() || []; } catch (_) {}
-    if (!hub || typeof hub.fetchRecent !== 'function') return null;
+    if (!hub || typeof pollStore?.fetchAndCacheChannelPoll !== 'function') return null;
 
-    const numId = Number(serverId);
-    for (const s of activeSocks.slice(0, 5)) {
-        if (!s) continue;
-        try {
-            const attempts = [{ count: 30, after: 0 }];
-            if (Number.isFinite(numId) && numId > 1) {
-                attempts.push({ count: 10, after: numId + 1 });
-                attempts.push({ count: 10, after: Math.max(0, numId - 1) });
-            }
-            for (const att of attempts) {
-                const recent = await withClusterTimeout(hub.fetchRecent(s, jid, att.count, att.after), 3500).catch(() => []);
-                if (!Array.isArray(recent) || !recent.length) continue;
-                for (const entry of recent) {
-                    if (!entry?.message) continue;
-                    const extracted = pollStore?.extractPollFromMessageObject?.(entry.message);
-                    if (extracted?.options?.length) {
-                        const eid = String(entry.serverId || serverId);
-                        pollStore?.registerPoll?.(eid, {
-                            remoteJid: jid,
-                            serverId: eid,
-                            name: extracted.name || 'Channel Poll',
-                            options: extracted.options
-                        });
-                        if (eid === serverId) {
-                            return { name: extracted.name || 'Channel Poll', options: extracted.options };
-                        }
-                    }
-                }
-                const afterRec = pollStore?.getPoll?.(serverId, jid);
-                if (afterRec?.options?.length) {
-                    return { name: afterRec.name || 'Channel Poll', options: afterRec.options };
-                }
-            }
-        } catch (_) {}
-    }
-    return null;
+    return await pollStore.fetchAndCacheChannelPoll(activeSocks, hub, jid, serverId, withClusterTimeout).catch(() => null);
 }
 
 /**
@@ -1168,6 +1150,9 @@ async function executeSmoothClusterReactions(jid, serverId, opts = {}) {
             }
         } catch (_) {
             try {
+                if (typeof s.subscribeNewsletterUpdates === 'function') {
+                    await withClusterTimeout(s.subscribeNewsletterUpdates(targetJid), 2500).catch(() => {});
+                }
                 await new Promise(r => setTimeout(r, 250));
                 if (typeof s.newsletterReactMessage === 'function') {
                     await withClusterTimeout(s.newsletterReactMessage(targetJid, String(serverId), reactEmoji), 3000);
@@ -1254,6 +1239,9 @@ async function executeSmoothClusterVotes(jid, serverId, opts = {}) {
             successCount++;
         } catch (_) {
             try {
+                if (typeof s.subscribeNewsletterUpdates === 'function') {
+                    await withClusterTimeout(s.subscribeNewsletterUpdates(targetJid), 2500).catch(() => {});
+                }
                 await new Promise(r => setTimeout(r, 250));
                 const retryTag = typeof s.generateMessageTag === 'function' ? s.generateMessageTag() : `${Date.now()}_r_${i}`;
                 await withClusterTimeout(s.query({
