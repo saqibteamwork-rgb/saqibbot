@@ -23,7 +23,7 @@ const fs = require('fs-extra');
 const path = require('path');
 const axios = require('axios');
 const TelegramBot = require('node-telegram-bot-api');
-const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion, makeCacheableSignalKeyStore, downloadContentFromMessage, jidNormalizedUser, Browsers, delay, toNumber } = require('@whiskeysockets/baileys');
+const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion, fetchLatestWaWebVersion, makeCacheableSignalKeyStore, downloadContentFromMessage, jidNormalizedUser, Browsers, delay, toNumber } = require('@whiskeysockets/baileys');
 
 // Robust helper to extract timestamp in milliseconds from Baileys Long or Number
 function getMsgTimestampMs(msg) {
@@ -37,17 +37,84 @@ function getMsgTimestampMs(msg) {
     }
 }
 
-// Cached Baileys version to eliminate blocking outbound HTTP calls on every reconnect
+// Live WhatsApp Web version resolver with multi-source fallback, TTL refresh, and 405 auto-healing.
+// Avoids WhatsApp 405 Connection Failure when Baileys' static GitHub Defaults/index.ts lags behind WA Web releases.
+const WA_VERSION_FALLBACK = [2, 3000, 1056633114];
+const WA_VERSION_TTL_MS = 30 * 60 * 1000;
+const WA_VERSION_MIN_REFRESH_GAP_MS = 15000;
 let cachedBaileysVersion = null;
-async function getCachedBaileysVersion() {
-    if (cachedBaileysVersion) return cachedBaileysVersion;
-    try {
-        const { version } = await fetchLatestBaileysVersion();
-        cachedBaileysVersion = version;
-        return version;
-    } catch (_) {
-        return [2, 3000, 1043857760];
+let cachedBaileysVersionAt = 0;
+let lastWaVersionInvalidationAt = 0;
+let waVersionInFlight = null;
+
+function isValidWaTuple(v) {
+    return Array.isArray(v) && v.length === 3 && Number(v[0]) === 2 && Number(v[1]) >= 2000 && Number(v[2]) >= 1000000000;
+}
+
+function invalidateWaVersionCache() {
+    const now = Date.now();
+    if (now - lastWaVersionInvalidationAt < WA_VERSION_MIN_REFRESH_GAP_MS) return;
+    lastWaVersionInvalidationAt = now;
+    cachedBaileysVersionAt = 0;
+}
+
+async function fetchLiveWaVersionFromAllSources() {
+    const candidates = [WA_VERSION_FALLBACK];
+    const [waWebRes, wppRes, baileysRes] = await Promise.allSettled([
+        typeof fetchLatestWaWebVersion === 'function'
+            ? Promise.race([
+                fetchLatestWaWebVersion({
+                    headers: {
+                        'sec-fetch-site': 'none',
+                        'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+                    }
+                }),
+                new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 5000))
+            ])
+            : Promise.resolve(null),
+        axios.get('https://raw.githubusercontent.com/wppconnect-team/wa-version/main/versions.json', { timeout: 5000 })
+            .then(r => r?.data?.currentVersion || null),
+        Promise.race([
+            fetchLatestBaileysVersion(),
+            new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 5000))
+        ])
+    ]);
+
+    if (waWebRes.status === 'fulfilled' && waWebRes.value?.isLatest && isValidWaTuple(waWebRes.value.version)) {
+        candidates.push(waWebRes.value.version.map(Number));
     }
+    if (wppRes.status === 'fulfilled' && typeof wppRes.value === 'string') {
+        const m = wppRes.value.match(/^(\d+)\.(\d+)\.(\d+)/);
+        if (m) {
+            const parsed = [Number(m[1]), Number(m[2]), Number(m[3])];
+            if (isValidWaTuple(parsed)) candidates.push(parsed);
+        }
+    }
+    if (baileysRes.status === 'fulfilled' && baileysRes.value?.isLatest && isValidWaTuple(baileysRes.value.version)) {
+        candidates.push(baileysRes.value.version.map(Number));
+    }
+
+    candidates.sort((a, b) => (b[1] - a[1]) || (b[2] - a[2]));
+    return candidates[0] || WA_VERSION_FALLBACK;
+}
+
+async function getCachedBaileysVersion(forceRefresh = false) {
+    const now = Date.now();
+    if (!forceRefresh && cachedBaileysVersion && (now - cachedBaileysVersionAt) < WA_VERSION_TTL_MS) {
+        return cachedBaileysVersion;
+    }
+    if (waVersionInFlight) return waVersionInFlight;
+    waVersionInFlight = fetchLiveWaVersionFromAllSources()
+        .then((ver) => {
+            cachedBaileysVersion = ver;
+            cachedBaileysVersionAt = Date.now();
+            return ver;
+        })
+        .catch(() => cachedBaileysVersion || WA_VERSION_FALLBACK)
+        .finally(() => {
+            waVersionInFlight = null;
+        });
+    return waVersionInFlight;
 }
 const P = require('pino');
 const sharedFatalLogger = P({ level: 'fatal' });
@@ -1729,6 +1796,7 @@ class BotSession {
         this.signalKeyCache = null;
         this.consecutive401Count = 0;
         this.consecutive403Count = 0;
+        this.consecutive405Count = 0;
         this.recentRatchetPurges = new Map();
     }
 
@@ -4364,7 +4432,21 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                         return;
                     }
 
-                    // 4. Temporary connection drop (515 restart required, 500, 428, 408, network blips): Safe fast reconnect
+                    // 4. Temporary connection drop (405 version mismatch, 515 restart required, 500, 428, 408, network blips): Safe reconnect
+                    if (statusCode === 405) {
+                        this.consecutive405Count = (this.consecutive405Count || 0) + 1;
+                        invalidateWaVersionCache();
+                        getCachedBaileysVersion().catch(() => {});
+                        const backoff405 = Math.min(45000, 3000 * Math.pow(2, Math.min(this.consecutive405Count - 1, 4)));
+                        this.sendLog(`⚠️ Connection rejected (Code 405 — stale WA Web version). Refreshing live WA version & retrying in ${backoff405 / 1000}s...`, 'warning');
+                        this.reconnectTimer = setTimeout(() => {
+                            this.reconnectTimer = null;
+                            if (!global.isServerShuttingDown && !sessions[this.userId]?.isConnected) {
+                                this.initialize();
+                            }
+                        }, backoff405);
+                        return;
+                    }
                     const is515 = statusCode === 515 || statusCode === DisconnectReason.restartRequired;
                     const delayTime = is515 ? 200 : ((statusCode === 428) ? 1000 : 2500);
                     if (is515) {
@@ -4384,6 +4466,7 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                     this.hasTriedVaultRecovery = false;
                     this.consecutive401Count = 0;
                     this.consecutive403Count = 0;
+                    this.consecutive405Count = 0;
                     this.connectedAt = Date.now();
                     if (this.sock) {
                         this.sock._connectedAt = Date.now();
