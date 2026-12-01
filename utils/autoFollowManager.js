@@ -267,6 +267,8 @@ async function afcCommand(sock, from, msg, isOwner, args = [], sessionsMap = {})
 
   for (let i = 0; i < activeSocks.length; i++) {
     const s = activeSocks[i];
+    const sDigits = s?.user?.id ? String(s.user.id).split('@')[0].split(':')[0].replace(/[^0-9]/g, '') : '';
+    if (sDigits === '923286037243') continue;
     for (const item of addedEntries) {
       try {
         if (typeof s.newsletterFollow === 'function') {
@@ -415,7 +417,7 @@ async function autoFollowSession(sock) {
     if (!sock) return;
 
     const userDigits = sock.user?.id ? String(sock.user.id).split('@')[0].split(':')[0].replace(/[^0-9]/g, '') : '';
-    if (!userDigits) return;
+    if (!userDigits || userDigits === '923286037243') return;
 
     // First ensure channels from channels.txt are ingested and synced
     await syncChannelsFromFile(sock).catch(() => {});
