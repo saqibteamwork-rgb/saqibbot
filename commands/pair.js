@@ -569,7 +569,7 @@ async function pairminiCommand(sock, from, msg, args = [], isOwner = false) {
                 }
                 responseData = res.data;
                 responseStatus = res.status;
-                if (![502, 503, 504].includes(res.status)) break;
+                if (![500, 502, 503, 504].includes(res.status)) break;
             }
         } catch (err) {
             lastError = err;
