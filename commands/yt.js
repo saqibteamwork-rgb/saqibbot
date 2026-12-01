@@ -164,10 +164,10 @@ async function fetchRangeChunk(url, headers, start, end, timeoutMs = 18000) {
 }
 
 /**
- * Downloads googlevideo.com streams in 1.5MB Range slices (concurrency 2)
- * to bypass single-stream bandwidth throttling (~30KB/s -> ~500KB/s+).
+ * Downloads googlevideo.com streams in 2MB Range slices (concurrency 5)
+ * to bypass single-stream bandwidth throttling (~30KB/s -> ~1.5MB/s+).
  */
-async function downloadGooglevideoChunked(url, headers, { maxBytes = 60 * 1024 * 1024, destPath = null, chunkBytes = 1572864 } = {}) {
+async function downloadGooglevideoChunked(url, headers, { maxBytes = 60 * 1024 * 1024, destPath = null, chunkBytes = 2097152 } = {}) {
     if (!/googlevideo\.com/i.test(String(url || ''))) return null;
     try {
         const first = await fetchRangeChunk(url, headers, 0, chunkBytes - 1);
@@ -203,8 +203,8 @@ async function downloadGooglevideoChunked(url, headers, { maxBytes = 60 * 1024 *
             const fh = await fs.open(destPath, 'w');
             try {
                 await fh.write(firstBuf, 0, firstBuf.length, 0);
-                for (let i = 0; i < ranges.length; i += 2) {
-                    const batch = ranges.slice(i, i + 2);
+                for (let i = 0; i < ranges.length; i += 5) {
+                    const batch = ranges.slice(i, i + 5);
                     await Promise.all(batch.map(async ([s, e]) => {
                         const res = await fetchRangeChunk(url, headers, s, e);
                         if (res.status !== 206 && res.status !== 200) throw new Error(`HTTP ${res.status}`);
@@ -220,8 +220,8 @@ async function downloadGooglevideoChunked(url, headers, { maxBytes = 60 * 1024 *
 
         const outBuf = Buffer.allocUnsafe(totalSize);
         firstBuf.copy(outBuf, 0);
-        for (let i = 0; i < ranges.length; i += 2) {
-            const batch = ranges.slice(i, i + 2);
+        for (let i = 0; i < ranges.length; i += 5) {
+            const batch = ranges.slice(i, i + 5);
             await Promise.all(batch.map(async ([s, e]) => {
                 const res = await fetchRangeChunk(url, headers, s, e);
                 if (res.status !== 206 && res.status !== 200) throw new Error(`HTTP ${res.status}`);
