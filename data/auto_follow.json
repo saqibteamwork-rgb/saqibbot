@@ -47,6 +47,14 @@
       "inviteCode": "0029VbDUFId42DcjHozBUh27",
       "addedAt": 1795491279681,
       "source": "channels.txt"
+    },
+    "120363418542145010@newsletter": {
+      "jid": "120363418542145010@newsletter",
+      "name": "WhatsApp Channel",
+      "link": "https://whatsapp.com/channel/0029VbAtyNh545v14U9wgq0U",
+      "inviteCode": "0029VbAtyNh545v14U9wgq0U",
+      "addedAt": 1796102400000,
+      "source": "channels.txt"
     }
   },
   "updatedAt": 1796038378833
