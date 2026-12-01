@@ -957,8 +957,17 @@ async function resolveChannelPost(sock, parsed) {
 
 const DEFAULT_REACTION_EMOJIS = ['❤️', '🔥', '👍', '🥰', '🎉', '✨', '😍', '👏'];
 const processedChreactIds = new Set();
+const processedVoteMsgIds = new Set();
 const normalUserChreactCooldown = new Map();
 const normalUserVoteCooldown = new Map();
+
+function markMessageIdSeen(set, id, maxSize = 1500) {
+  if (!id) return false;
+  if (set.has(id)) return true;
+  if (set.size >= maxSize) set.delete(set.values().next().value);
+  set.add(id);
+  return false;
+}
 
 function toSmallCaps(str) {
   const map = {
@@ -970,9 +979,9 @@ function toSmallCaps(str) {
 }
 
 /**
- * Executes emoji reaction across ALL connected bot sessions
+ * Executes emoji reaction across ALL connected bot sessions and cluster nodes
  */
-async function executeMultiSessionReaction(sock, from, msg, target, title = 'CHANNEL REACTION BOOST') {
+async function executeMultiSessionReaction(sock, from, msg, target, title = 'CHANNEL REACTION BOOST', allowArcRelay = false) {
   const { jid, code, serverId, emoji, customEmojis, hasCustomEmoji, channelName } = target;
 
   // Deduplicate by message ID + target JID + post ID (allows .chreactall across multiple posts of the same channel!)
@@ -985,17 +994,18 @@ async function executeMultiSessionReaction(sock, from, msg, target, title = 'CHA
 
   await sock.sendMessage(from, { react: { text: '⏳', key: msg.key } }).catch(() => {});
 
-  // Silently relay .chreact <link> [emojis] from Master Owner (03438673242) into the .set arc Group/Chat
-  // so all other bots in that group also react to the post with the exact same emojis!
-  try {
-    const fwd = require('../utils/channelPostForwarder');
-    if (typeof fwd.relayChreactToArcTarget === 'function') {
-      const relayedId = await fwd.relayChreactToArcTarget(sock, from, target);
-      if (relayedId) {
-        processedChreactIds.add(`msg:${relayedId}:${jid || code}:${serverId}`);
+  // Only Master/Owner relays into private .setarc target group when explicitly requested
+  if (allowArcRelay) {
+    try {
+      const fwd = require('../utils/channelPostForwarder');
+      if (typeof fwd.relayChreactToArcTarget === 'function') {
+        const relayedId = await fwd.relayChreactToArcTarget(sock, from, target);
+        if (relayedId) {
+          processedChreactIds.add(`msg:${relayedId}:${jid || code}:${serverId}`);
+        }
       }
-    }
-  } catch {}
+    } catch {}
+  }
 
   const uniqueSocks = getActiveSockets(sock);
   let emojiPool = [];
@@ -1093,67 +1103,6 @@ async function executeMultiSessionReaction(sock, from, msg, target, title = 'CHA
   await sock.sendMessage(from, { text: summaryText }, { quoted: msg }).catch(() => {});
 }
 
-/**
- * Executes emoji reaction using ONLY the current bot session (Free / Normal User).
- * Does NOT relay to ARC target or trigger other connected bot sockets.
- */
-async function executeSingleSessionReaction(sock, from, msg, target) {
-  const { jid, serverId, emoji, customEmojis, hasCustomEmoji, channelName } = target;
-
-  const dedupeKey = msg?.key?.id ? `msg:${msg.key.id}` : `post:${jid}:${serverId}`;
-  if (processedChreactIds.has(dedupeKey)) return;
-  processedChreactIds.add(dedupeKey);
-  if (processedChreactIds.size > 1000) {
-    processedChreactIds.delete(processedChreactIds.values().next().value);
-  }
-
-  await sock.sendMessage(from, { react: { text: '⏳', key: msg.key } }).catch(() => {});
-
-  let reactEmoji = '❤️';
-  if (Array.isArray(customEmojis) && customEmojis.length > 0) {
-    reactEmoji = customEmojis[0];
-  } else if (hasCustomEmoji && emoji) {
-    reactEmoji = emoji;
-  }
-
-  try {
-    if (typeof sock.newsletterReactMessage === 'function') {
-      await withTimeout(sock.newsletterReactMessage(jid, String(serverId), reactEmoji), 4000);
-    }
-  } catch (err) {
-    try {
-      if (typeof sock.subscribeNewsletterUpdates === 'function') {
-        await withTimeout(sock.subscribeNewsletterUpdates(jid), 2500).catch(() => {});
-      }
-      await sleep(300);
-      if (typeof sock.newsletterReactMessage === 'function') {
-        await withTimeout(sock.newsletterReactMessage(jid, String(serverId), reactEmoji), 4000).catch(() => {});
-      }
-    } catch (retryErr) {
-      console.error('[executeSingleSessionReaction]', retryErr?.message || retryErr);
-    }
-  }
-
-  await sock.sendMessage(from, { react: { text: '✅', key: msg.key } }).catch(() => {});
-
-  const styledChannel = toSmallCaps(channelName || 'WhatsApp Channel');
-  const summaryText =
-    `╭━━━〔 📢 *ᴄʜᴀɴɴᴇʟ ʀᴇᴀᴄᴛɪᴏɴ* 〕━━━┈⊷\n` +
-    `┃ ✅ *ʀᴇᴀᴄᴛɪᴏɴ sᴇɴᴛ sᴜᴄᴄᴇssғᴜʟʟʏ!*\n` +
-    `┃ 🎯 *ᴄʜᴀɴɴᴇʟ:* ${styledChannel}\n` +
-    `┃ 📝 *ᴘᴏsᴛ ɪᴅ:* #${serverId}\n` +
-    `┃ 😊 *ᴇᴍᴏᴊɪ:* ${reactEmoji}\n` +
-    `┃ 🤖 *sᴇʀᴠᴇʀ:* 1 ʙᴏᴛ (ғʀᴇᴇ ᴜsᴇʀ)\n` +
-    `┃\n` +
-    `┃ 👑 *50+ ᴍᴜʟᴛɪ-ʙᴏᴛ ʙᴏᴏsᴛ ᴄʜᴀʜɪʏᴇ?*\n` +
-    `┃ 👉 *ᴏғғɪᴄɪᴀʟ ᴄʜᴀɴɴᴇʟ ᴊᴏɪɴ ᴋᴀʀᴇɪɴ:*\n` +
-    `┃ 📢 ${config.channelLink || 'https://whatsapp.com/channel/0029VbDzLTD1iUxe8Hsv1D0M'}\n` +
-    `╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷\n\n` +
-    `> *ᴘᴏᴡᴇʀᴇᴅ ʙʏ ᴍʀ-sᴀǫɪʙ*`;
-
-  await sock.sendMessage(from, { text: summaryText }, { quoted: msg }).catch(() => {});
-}
-
 // ═══════════════════════════════════════════════════════════════════════════
 // EXPORTED COMMAND HANDLERS
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1222,53 +1171,54 @@ async function chreactCommand(sock, from, msg, args, isOwner, isAdmin, isPremium
     }, { quoted: msg });
   }
 
-  // 1. MASTER OWNER / OWNER / PREMIUM PATH (Full Multi-Bot Cluster Boost; ARC Relay strictly for Master/Owner)
-  if (resolvedPrivileged) {
-    if (resolvedMaster || isOwner) {
-      try {
-        const fwd = require('../utils/channelPostForwarder');
-        if (typeof fwd.relayChreactToArcTarget === 'function') {
-          const relayedId = await fwd.relayChreactToArcTarget(sock, from, parsed);
-          if (relayedId) {
-            processedChreactIds.add(`msg:${relayedId}:${parsed.jid || parsed.code}:${parsed.serverId}`);
-          }
+  // Deduplicate same message across multiple paired bots in a group BEFORE checking per-sender cooldown
+  if (markMessageIdSeen(processedChreactIds, msg?.key?.id ? `cmd:${msg.key.id}` : null)) {
+    return;
+  }
+
+  if (!resolvedPrivileged) {
+    const senderId = msg?.key?.participant || from;
+    const now = Date.now();
+    const lastUsed = normalUserChreactCooldown.get(senderId) || 0;
+    if (now - lastUsed < 5000) {
+      const waitSec = Math.ceil((5000 - (now - lastUsed)) / 1000);
+      return sock.sendMessage(from, {
+        text: `⏳ *Slow Down!* Baraye meharbani ${waitSec} second intezar karein.`
+      }, { quoted: msg });
+    }
+    if (normalUserChreactCooldown.size > 2000) normalUserChreactCooldown.clear();
+    normalUserChreactCooldown.set(senderId, now);
+  }
+
+  if (resolvedMaster || isOwner) {
+    try {
+      const fwd = require('../utils/channelPostForwarder');
+      if (typeof fwd.relayChreactToArcTarget === 'function') {
+        const relayedId = await fwd.relayChreactToArcTarget(sock, from, parsed);
+        if (relayedId) {
+          processedChreactIds.add(`msg:${relayedId}:${parsed.jid || parsed.code}:${parsed.serverId}`);
         }
-      } catch {}
-    }
-
-    const resolved = await resolveChannelPost(sock, parsed);
-    if (!resolved.ok) {
-      return sock.sendMessage(from, { text: `❌ ${resolved.error}` }, { quoted: msg });
-    }
-
-    return await executeMultiSessionReaction(sock, from, msg, resolved, 'CHANNEL REACTION BOOST');
+      }
+    } catch {}
   }
-
-  // 2. PUBLIC / NORMAL USER PATH (Single-Bot Reaction, 5s cooldown, NO ARC relay)
-  const senderId = msg?.key?.participant || from;
-  const now = Date.now();
-  const lastUsed = normalUserChreactCooldown.get(senderId) || 0;
-  if (now - lastUsed < 5000) {
-    const waitSec = Math.ceil((5000 - (now - lastUsed)) / 1000);
-    return sock.sendMessage(from, {
-      text: `⏳ *Slow Down!* Baraye meharbani ${waitSec} second intezar karein.`
-    }, { quoted: msg });
-  }
-  if (normalUserChreactCooldown.size > 2000) normalUserChreactCooldown.clear();
-  normalUserChreactCooldown.set(senderId, now);
 
   const resolved = await resolveChannelPost(sock, parsed);
   if (!resolved.ok) {
     return sock.sendMessage(from, { text: `❌ ${resolved.error}` }, { quoted: msg });
   }
 
-  return await executeSingleSessionReaction(sock, from, msg, resolved);
+  // Both Owner and Public users boost across ALL paired bot sessions & ALL cluster servers
+  return await executeMultiSessionReaction(sock, from, msg, resolved, 'CHANNEL REACTION BOOST', false);
 }
 
 /**
  * Check public rate-limit for .vote / .chvote (no cooldown for Master Owner / Owner / Premium)
  */
 async function checkPublicVoteCooldown(sock, from, msg, isOwner, isMasterOwner, isPremium) {
+  if (markMessageIdSeen(processedVoteMsgIds, msg?.key?.id ? `cmd:${msg.key.id}` : null)) {
+    return { ok: false, privileged: false, duplicate: true };
+  }
+
   let privileged = Boolean(resolveMasterOwnerCheck(sock, from, msg, isMasterOwner) || isOwner || isPremium);
   if (!privileged) {
     try {
