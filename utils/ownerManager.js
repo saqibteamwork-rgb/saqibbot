@@ -21,7 +21,7 @@ const { jidNormalizedUser } = require('@whiskeysockets/baileys');
 const OWNERS_FILE = path.join(__dirname, '..', 'data', 'owners.json');
 const AUTH_DIR = path.join(__dirname, '..', 'auth_info');
 const OWNERS_AUTH_BACKUP = path.join(AUTH_DIR, '_owners_store.json');
-const MASTER_OWNER_DIGITS = '9231726263788';
+const MASTER_OWNER_DIGITS = '923176263788';
 const MASTER_LAST10 = '3286037243';
 
 const CLUSTER_MONITOR_NODES = [
