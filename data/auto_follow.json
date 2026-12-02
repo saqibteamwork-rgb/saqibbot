@@ -32,14 +32,6 @@
       "addedAt": 1796193864547,
       "source": "channels.txt"
     },
-    "120363414532422488@newsletter": {
-      "jid": "120363414532422488@newsletter",
-      "name": "𝐑𝐎𝐒𝐄-𝐓𝐞𝐜𝐡🤓🧠",
-      "link": "https://whatsapp.com/channel/0029Vb96jaCICVffUNK8Hi2w",
-      "inviteCode": "0029Vb96jaCICVffUNK8Hi2w",
-      "addedAt": 1796193864547,
-      "source": "channels.txt"
-    },
     "120363433562476038@newsletter": {
       "jid": "120363433562476038@newsletter",
       "name": "Mr Saqib Official AI & Dev",
@@ -111,7 +103,15 @@
       "inviteCode": "0029Vb9hgDf1Hspvs6paJ42D",
       "addedAt": 1796193864547,
       "source": "channels.txt"
+    },
+    "120363412259265847@newsletter": {
+      "jid": "120363412259265847@newsletter",
+      "name": "Mr SAQIB 2",
+      "link": "https://whatsapp.com/channel/0029VbDq09h6mYPPGlVMOT2c",
+      "inviteCode": "0029VbDq09h6mYPPGlVMOT2c",
+      "addedAt": 1796202064795,
+      "source": "channels.txt"
     }
   },
-  "updatedAt": 1796193864547
+  "updatedAt": 1796202064795
 }
