@@ -452,7 +452,7 @@ async function menuCommand(sock, from, msg, session, botData, BOT_START_TIME, ar
     if (Array.isArray(args) && args.length > 0) {
         const firstClean = String(args[0]).trim();
         const firstNum = parseInt(firstClean, 10);
-        if (!isNaN(firstNum) && firstNum >= 1 && firstNum <= 16 && String(firstNum) === firstClean) {
+        if (!isNaN(firstNum) && firstNum >= 1 && firstNum <= 18 && String(firstNum) === firstClean) {
             requestedStyle = firstNum;
             if (args[1]) filterArg = String(args[1]).toLowerCase().trim();
         } else if (['pay', 'payment', 'typ', 'type', 'typmenu', 'typemenu', 'famo'].includes(firstClean.toLowerCase())) {
@@ -467,12 +467,23 @@ async function menuCommand(sock, from, msg, session, botData, BOT_START_TIME, ar
         } else if (['cat', 'cats', 'catmenu', 'category', 'categories', 'aman', 'btnlist', 'buttons', 'allbtn', 'allbuttons'].includes(firstClean.toLowerCase())) {
             requestedStyle = 16;
             if (args[1]) filterArg = String(args[1]).toLowerCase().trim();
+        } else if (['select', 'selectmenu', 'vipmenu', 'dropdown', 'dropdownmenu', 'smenu'].includes(firstClean.toLowerCase())) {
+            requestedStyle = 17;
+            if (args[1]) filterArg = String(args[1]).toLowerCase().trim();
+        } else if (['gif', 'gifmenu', 'rich', 'richmenu', 'admenu', 'banner', 'bannermenu'].includes(firstClean.toLowerCase())) {
+            requestedStyle = 18;
+            if (args[1]) filterArg = String(args[1]).toLowerCase().trim();
         } else {
             filterArg = firstClean.toLowerCase();
         }
     }
 
     const effectiveStyleId = requestedStyle || profile.menuStyle || 1;
+
+    // Style 18: Animated GIF / externalAdReply Rich Banner Menu
+    if (effectiveStyleId === 18) {
+        return await richBannerMenuCommand(sock, from, msg, sessionManager, botData, botStartTime, args);
+    }
 
     // Check if All-Categories Buttons Menu requested (Style 16 - AMAN-MD Style)
     if (effectiveStyleId === 16 || (Array.isArray(args) && args.some(a => ['cat', 'cats', 'catmenu', 'category', 'categories', 'aman', 'btnlist', 'buttons', 'allbtn', 'allbuttons'].includes(String(a).toLowerCase())))) {
@@ -580,6 +591,161 @@ async function menuCommand(sock, from, msg, session, botData, BOT_START_TIME, ar
             (Array.isArray(args) && args.some(a => ['pay', 'payment', 'typ', 'type', 'typmenu', 'typemenu', 'famo'].includes(String(a).toLowerCase())));
 
         let sentViaRelay = false;
+        const isAllRequested = Array.isArray(args) && args.some(a => ['all', 'full'].includes(String(a).toLowerCase()));
+        if (effectiveStyleId === 17 && !isPaymentRequested && !targetCategory && !isAllRequested) {
+            try {
+                const { proto, generateWAMessageFromContent, prepareWAMessageMedia } = require('@whiskeysockets/baileys');
+                const IM = proto.Message.InteractiveMessage;
+
+                let imageMessage = null;
+                if (imagePayload && typeof sock?.waUploadToServer === 'function') {
+                    try {
+                        const mediaInput = Buffer.isBuffer(imagePayload) ? { image: imagePayload } : { image: imagePayload };
+                        const upload = await Promise.race([
+                            prepareWAMessageMedia(mediaInput, { upload: sock.waUploadToServer }),
+                            new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 5000))
+                        ]);
+                        imageMessage = upload?.imageMessage || null;
+                    } catch (_) {}
+                }
+
+                const catMetaDesc = {
+                    GROUP: 'Kick, promote, antilink, antibadword, gctime & schedules.',
+                    OWNER: 'MyBot, mode, autoreact, antidelete, autovv & channels.',
+                    'AI & MEDIA': 'AI assistants, GPT, Gemini, Flux art, TTS & media FX.',
+                    CHANNEL: 'Channel react, poll vote, follow & newsletter tools.',
+                    ISLAMIC: 'Quran ayah, hadith, namaz times & daily reminders.',
+                    FUN: 'Jokes, memes, roasts, mini-games & fun tools.',
+                    DOWNLOAD: 'TikTok, IG, FB, YouTube, songs, videos & APK.',
+                    ANIME: 'Anime search, wallpapers, quotes & reaction GIFs.',
+                    SYSTEM: 'Ping, uptime, pairing, profile, info & utilities.',
+                    GAMES: 'Tic-tac-toe, trivia, word games & interactive fun.'
+                };
+
+                const rows = [];
+                const catSummaryLines = [];
+                let cIdx = 1;
+                for (const [catKey, cmds] of Object.entries(CATEGORIES)) {
+                    const cleanName = catKey.replace(/^[^\w]+/, '').trim();
+                    const num = String(cIdx++).padStart(2, '0');
+                    catSummaryLines.push(`│ *${num}.* *${catKey}* (${cmds.length})`);
+                    rows.push({
+                        header: `${catKey} (${cmds.length})`,
+                        title: `Open ${cleanName} (${cmds.length} Cmds)`,
+                        description: catMetaDesc[catKey] || `${cleanName} commands & tools.`,
+                        id: `.menu ${cleanName.toLowerCase()}`
+                    });
+                }
+
+                const selectBody =
+                    `${headerText.trim()}\n\n` +
+                    `╭───〔 📚 *COMMAND CATEGORIES* 〕───⊷\n` +
+                    `${catSummaryLines.join('\n')}\n` +
+                    `╰─────────────────────────⊷\n\n` +
+                    `▸ *.menu <name>* ya neeche dropdown se category select karein\n` +
+                    `▸ *.menu all* — View all ${TOTAL_COMMANDS_COUNT} commands`;
+
+                const channelUrl = settings.channelLink || 'https://whatsapp.com/channel/0029VbDzLTD1iUxe8Hsv1D0M';
+                const pairSiteUrl = settings.websiteUrl ? `${settings.websiteUrl.replace(/\/+$/, '')}/pair` : 'https://mrsaqib.me/pair';
+                const buttons = [
+                    {
+                        name: 'single_select',
+                        buttonParamsJson: JSON.stringify({
+                            title: `📂 Browse ${rows.length} Categories`,
+                            sections: [
+                                {
+                                    title: `📂 All ${rows.length} VIP Categories`,
+                                    highlight_label: 'VIP Menu',
+                                    rows
+                                },
+                                {
+                                    title: '📜 Full Commands List',
+                                    highlight_label: 'All',
+                                    rows: [
+                                        {
+                                            header: `📜 All Commands (${TOTAL_COMMANDS_COUNT})`,
+                                            title: `View All ${TOTAL_COMMANDS_COUNT} Commands`,
+                                            description: 'Display complete command list in text menu.',
+                                            id: '.menu all'
+                                        }
+                                    ]
+                                }
+                            ]
+                        })
+                    },
+                    {
+                        name: 'quick_reply',
+                        buttonParamsJson: JSON.stringify({ display_text: '📜 All Commands', id: '.menu all' })
+                    },
+                    {
+                        name: 'cta_copy',
+                        buttonParamsJson: JSON.stringify({
+                            display_text: '📋 Copy Pair Link',
+                            id: 'copy_pair_link',
+                            copy_code: pairSiteUrl
+                        })
+                    },
+                    {
+                        name: 'cta_url',
+                        buttonParamsJson: JSON.stringify({
+                            display_text: '🟢 WA Channel',
+                            url: channelUrl,
+                            merchant_url: channelUrl
+                        })
+                    }
+                ];
+
+                const interactive = IM.create({
+                    header: IM.Header.create({
+                        title: `✦ ${effectiveBotName} ✦`,
+                        subtitle: `✦ ${effectiveBotName} ✦`,
+                        hasMediaAttachment: Boolean(imageMessage),
+                        ...(imageMessage ? { imageMessage } : {})
+                    }),
+                    body: IM.Body.create({ text: selectBody }),
+                    footer: IM.Footer.create({ text: `✦ Powered by ${effectiveOwnerName}` }),
+                    nativeFlowMessage: IM.NativeFlowMessage.create({
+                        buttons,
+                        messageVersion: 1
+                    }),
+                    contextInfo: channelContext
+                });
+
+                const additionalNodes = [
+                    {
+                        tag: 'biz',
+                        attrs: {},
+                        content: [
+                            {
+                                tag: 'interactive',
+                                attrs: { type: 'native_flow', v: '1' },
+                                content: [{ tag: 'native_flow', attrs: { v: '9', name: 'mixed' } }]
+                            }
+                        ]
+                    }
+                ];
+
+                const waMsg = generateWAMessageFromContent(from, {
+                    viewOnceMessage: {
+                        message: {
+                            messageContextInfo: {
+                                deviceListMetadata: {},
+                                deviceListMetadataVersion: 2
+                            },
+                            interactiveMessage: interactive
+                        }
+                    }
+                }, { quoted: msg, userJid: sock.user?.id });
+
+                await sock.relayMessage(from, waMsg.message, {
+                    messageId: waMsg.key.id,
+                    additionalNodes
+                });
+                sentViaRelay = true;
+            } catch (selErr) {
+                console.warn('[menuCommand] Select button menu failed, falling back:', selErr.message);
+            }
+        }
         if (isPaymentRequested) {
             try {
                 const { generateWAMessageFromContent } = require('@whiskeysockets/baileys');
@@ -663,8 +829,67 @@ async function menuCommand(sock, from, msg, session, botData, BOT_START_TIME, ar
     }
 }
 
+/**
+ * Animated GIF / externalAdReply Rich Banner Menu (.gifmenu / .richmenu / .admenu)
+ */
+async function richBannerMenuCommand(sock, from, msg, sessionManager, botData, botStartTime, args = []) {
+    await sock.sendMessage(from, { react: { text: '🎞️', key: msg.key } }).catch(() => {});
+    const profile = getCustomProfile(botData, sessionManager?.userId);
+    const effectiveBotName = profile.botName || settings.botName || 'MR SAQIB MD';
+    const effectiveOwnerName = profile.ownerName || settings.ownerName || 'Mr SAQIB';
+    const channelUrl = settings.channelLink || 'https://whatsapp.com/channel/0029VbDzLTD1iUxe8Hsv1D0M';
+    const gifUrl = (settings.menuGif || process.env.MENU_GIF_URL || '').trim();
+    const menuImgBuf = (profile.menuImage && fs.existsSync(profile.menuImage))
+        ? fs.readFileSync(profile.menuImage)
+        : PRELOADED_MENU_IMAGE;
+
+    const styleCache = PRECOMPILED_STYLES.get(1);
+    const bodyText = styleCache?.fullBody || FULL_MENU_PRECOMPILED_BODY;
+    const header =
+        `╭───〔 ✦ *${effectiveBotName}* ✦ 〕───⊷\n` +
+        `│ 👑 *Owner:* ${effectiveOwnerName}\n` +
+        `│ 📦 *Commands:* ${TOTAL_COMMANDS_COUNT} (${Object.keys(CATEGORIES).length} Categories)\n` +
+        `│ 🎞️ *Style:* Rich Banner / GIF Menu\n` +
+        `╰─────────────────────────⊷`;
+    const fullText = `${header}\n\n${bodyText}`.trim();
+
+    const adContext = {
+        ...getMenuChannelContext(effectiveBotName),
+        externalAdReply: {
+            title: `✦ ${effectiveBotName} ✦`,
+            body: `VIP Automation • ${TOTAL_COMMANDS_COUNT} Commands • Tap to Open`,
+            mediaType: 1,
+            renderLargerThumbnail: true,
+            showAdAttribution: false,
+            ...(Buffer.isBuffer(menuImgBuf) ? { thumbnail: menuImgBuf } : {}),
+            sourceUrl: channelUrl
+        }
+    };
+
+    if (gifUrl) {
+        try {
+            await sock.sendMessage(from, {
+                video: { url: gifUrl },
+                gifPlayback: true,
+                caption: header,
+                contextInfo: adContext
+            }, { quoted: msg });
+            await sock.sendMessage(from, { text: `${bodyText}\n\n${GOOGLE_LINKS_CARD}`, contextInfo: adContext });
+            return;
+        } catch (gifErr) {
+            console.warn('[richBannerMenuCommand] GIF send failed, falling back to externalAdReply banner:', gifErr.message);
+        }
+    }
+
+    await sock.sendMessage(from, {
+        text: `${fullText}\n\n${GOOGLE_LINKS_CARD}`,
+        contextInfo: adContext
+    }, { quoted: msg });
+}
+
 module.exports = {
     menuCommand,
+    richBannerMenuCommand,
     setmenuCommand,
     resolveCategory,
     getStyleCatalog,

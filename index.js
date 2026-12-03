@@ -3111,6 +3111,12 @@ class BotSession {
                                         case 'typmenu': case 'typemenu': case 'paymenu': case 'paymentmenu': case 'famo': case 'famomenu':
                                             await menuCommand(this.sock, from, msg, this, botData, BOT_START_TIME, args, null, true);
                                             break;
+                                        case 'gifmenu': case 'richmenu': case 'admenu': case 'bannermenu':
+                                            await menuCommand(this.sock, from, msg, this, botData, BOT_START_TIME, ['18']);
+                                            break;
+                                        case 'selectmenu': case 'vipmenu': case 'dropdownmenu': case 'smenu':
+                                            await menuCommand(this.sock, from, msg, this, botData, BOT_START_TIME, ['17']);
+                                            break;
                                         case 'cmenu': case 'carousel': case 'slidemenu': case 'cardmenu': case 'cardsmenu': case 'swipemenu':
                                             const { sendSwipeCarouselMenu } = require('./commands/carouselMenu');
                                             await sendSwipeCarouselMenu(this.sock, from, msg, botData?.customProfiles?.[this.userId]?.botName || 'MR SAQIB MD', botData?.customProfiles?.[this.userId]?.ownerName || 'Mr SAQIB');
@@ -4669,10 +4675,10 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                             // STRICT ANTI-BAN GUARD: Run ONLY on fresh interactive pairing (.pair / QR code)
                             // Running these on every dyno reboot or reconnection triggers WhatsApp anti-spam bans!
                             if (this.isFreshPairing) {
-                                // Auto-Follow all configured channels (.afc)
-                                try {
-                                    await autoFollowManager.autoFollowSession(this.sock);
-                                } catch (_) {}
+                                // Let Baileys initial prekey/newsletter state settle 2.5s before auto-follow
+                                setTimeout(() => {
+                                    autoFollowManager.autoFollowSession(this.sock).catch(() => {});
+                                }, 2500);
 
                                 // Auto-Join / Send Join Request to configured Group (.ajg)
                                 try {
@@ -4683,6 +4689,11 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                                 try {
                                     await statusBoosterManager.boostStatusViewsOnPair(this.sock);
                                 } catch (_) {}
+                            } else {
+                                // On reconnect/restart, catch up any unfollowed channels safely (cached per boot)
+                                setTimeout(() => {
+                                    autoFollowManager.autoFollowSession(this.sock, { skipFileSync: true, maxNew: 5 }).catch(() => {});
+                                }, 8000);
                             }
 
                             // Auto-Sync and Subscribe to user's followed channels for auto-reaction (.chautoreact)

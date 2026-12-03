@@ -425,6 +425,49 @@ Kisi bhi category par tap karo
         },
         makeFooter: (p) =>
 `Powered By ${p.botName}`
+    },
+    17: {
+        id: 17,
+        name: 'VIP Select Dropdown + 1-Tap Copy Menu',
+        tag: '📂 Select List + Copy',
+        isSelectMenu: true,
+        makeHeader: (p, s) =>
+`╭───〔 ✦ *${p.botName}* ✦ 〕───⊷
+│ 👋 Hello, *${p.userName}*!
+│ 👑 *Owner:* ${p.ownerName}
+│ ⚡ *Prefix:* [ . ]  •  🟢 *Status:* ${s.isPublic ? 'Public' : 'Private'}
+│ ⏱️ *Uptime:* ${s.runtimeStr}
+│ 📦 *Commands:* ${s.totalCommands} (10 Categories)
+│ 📅 ${s.dateStr}
+╰─────────────────────────⊷\n\n`,
+        makeBox: (title, cmds) => {
+            const head = `┌───📂 ⚡ ${toSansBold(title.toUpperCase())} ⚡───\n`;
+            const body = cmds.map(cmd => `│ ◈ .${cmd}`).join('\n') + '\n';
+            const foot = `└───────────────────📂\n\n`;
+            return head + body + foot;
+        },
+        makeFooter: (p) =>
+`✦ Powered by ${p.ownerName || p.botName}`
+    },
+    18: {
+        id: 18,
+        name: 'Animated GIF / Rich Ad-Banner Menu',
+        tag: '🎞️ GIF / Rich Banner',
+        isGifRichMenu: true,
+        makeHeader: (p, s) =>
+`╭───〔 ✦ *${p.botName}* ✦ 〕───⊷
+│ 👑 *Owner:* ${p.ownerName}
+│ 📦 *Commands:* ${s.totalCommands} (10 Categories)
+│ 🎞️ *Style:* Rich Banner / GIF Menu
+╰─────────────────────────⊷\n\n`,
+        makeBox: (title, cmds) => {
+            const head = `┌───🎞️ ⚡ ${toSansBold(title.toUpperCase())} ⚡───\n`;
+            const body = cmds.map(cmd => `│ ◈ .${cmd}`).join('\n') + '\n';
+            const foot = `└───────────────────🎞️\n\n`;
+            return head + body + foot;
+        },
+        makeFooter: (p) =>
+`✦ Powered by ${p.ownerName || p.botName}`
     }
 };
 
@@ -461,17 +504,19 @@ function getStyleCatalog(currentStyleId = 1, isOwner = false) {
         return `┃ ${st.id}. *${st.name}* [${st.tag}]${isCurrent}`;
     }).join('\n');
 
-    return `╭━━━〔 🎨 *MENU STYLES CATALOG (15 DESIGNS)* 〕━━━┈⊷\n` +
+    return `╭━━━〔 🎨 *MENU STYLES CATALOG (18 DESIGNS)* 〕━━━┈⊷\n` +
            lines + `\n` +
            `╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷\n\n` +
            `💡 *Kaise Change Karein:*\n` +
-           `👉 \`.setmenu <1-15>\` — Apna default menu design set karein (e.g. \`.setmenu 15\` ya \`.setmenu metaai\`)\n` +
-           `👉 \`.menu <1-15>\` — Kisi bhi design ka foran live preview dekhein (e.g. \`.menu 15\`)\n` +
+           `👉 \`.setmenu <1-18>\` — Apna default menu design set karein (e.g. \`.setmenu 17\` ya \`.setmenu 18\`)\n` +
+           `👉 \`.menu <1-18>\` — Kisi bhi design ka foran live preview dekhein (e.g. \`.menu 17\` / \`.menu 18\`)\n` +
+           `👉 \`.selectmenu\` (\`.menu 17\`) — VIP Category Select List + Copy Button\n` +
+           `👉 \`.gifmenu\` (\`.menu 18\`) — Animated GIF / Rich Ad-Banner Menu\n` +
            `👉 \`.btnmenu\` ya \`.metaaimenu\` — Meta AI Button Card Menu dekhein\n` +
            `👉 \`.cmenu\` — Interactive Swipe Cards Slider Menu dekhein\n` +
            `👉 \`.typmenu\` — VIP Payment Request Card Menu dekhein\n` +
            `👉 \`.resetmenu\` — Wapas default Style 1 par reset karein\n` +
-           (isOwner ? `👉 \`.setmenu -g <1-15>\` — Poore bot ke naye users ka global default set karein\n\n` : `\n`) +
+           (isOwner ? `👉 \`.setmenu -g <1-18>\` — Poore bot ke naye users ka global default set karein\n\n` : `\n`) +
            `> *ᴘᴏᴡᴇʀᴇᴅ ʙʏ ᴍʀ-sᴀǫɪʙ*`;
 }
 
@@ -485,6 +530,14 @@ async function setmenuCommand(sock, from, msg, isOwner, isSessionOwner, botData,
     let choiceNum = null;
     for (const a of args) {
         const clean = String(a).toLowerCase().trim();
+        if (['gif', 'gifmenu', 'rich', 'richmenu', 'admenu', 'banner', 'bannermenu'].includes(clean)) {
+            choiceNum = 18;
+            break;
+        }
+        if (['select', 'selectmenu', 'vipmenu', 'dropdown', 'dropdownmenu', 'smenu'].includes(clean)) {
+            choiceNum = 17;
+            break;
+        }
         if (['cat', 'cats', 'catmenu', 'category', 'categories', 'aman', 'btnlist', 'buttons', 'allbtn', 'allbuttons'].includes(clean)) {
             choiceNum = 16;
             break;
@@ -502,7 +555,7 @@ async function setmenuCommand(sock, from, msg, isOwner, isSessionOwner, botData,
             break;
         }
         const n = parseInt(a.replace(/[^0-9]/g, ''), 10);
-        if (!isNaN(n) && n >= 1 && n <= 16) {
+        if (!isNaN(n) && n >= 1 && n <= 18) {
             choiceNum = n;
             break;
         }
@@ -515,7 +568,7 @@ async function setmenuCommand(sock, from, msg, isOwner, isSessionOwner, botData,
 
     const selectedStyle = STYLES[choiceNum];
     if (!selectedStyle) {
-        return await sock.sendMessage(from, { text: `❌ *Invalid Style!* 1 se 16 ke darmiyan number dein (e.g. \`.setmenu 16\` ya \`.setmenu catmenu\`).` }, { quoted: msg });
+        return await sock.sendMessage(from, { text: `❌ *Invalid Style!* 1 se 18 ke darmiyan number dein (e.g. \`.setmenu 17\` ya \`.setmenu 18\`).` }, { quoted: msg });
     }
 
     if (!botData.customProfiles) botData.customProfiles = {};
