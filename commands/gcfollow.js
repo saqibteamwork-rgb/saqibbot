@@ -215,42 +215,88 @@ async function resolveGroupMeta(socks, { jid, code }, allowClusterLookup = true)
     };
 }
 
-async function executeJoinAll(socks, code) {
+async function executeJoinAll(socks, code, { initialDelayMs = 0 } = {}) {
     let success = 0;
     let already = 0;
     let requested = 0;
     let failed = 0;
+    const errorCounts = {};
 
-    if (!code || !socks.length) {
-        return { total: socks.length, success, already, requested, failed };
+    const rawList = Array.isArray(socks) ? socks : [socks];
+    const uniqueSocks = [];
+    const seenDigits = new Set();
+    for (const s of rawList) {
+        if (!s || !s.user) continue;
+        const digits = String(s.user.id || '').split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
+        const key = digits || String(uniqueSocks.length);
+        if (seenDigits.has(key)) continue;
+        seenDigits.add(key);
+        uniqueSocks.push(s);
     }
 
-    const BATCH = 6;
-    for (let i = 0; i < socks.length; i += BATCH) {
-        const chunk = socks.slice(i, i + BATCH);
-        await Promise.allSettled(chunk.map(async (s) => {
-            if (typeof s.groupAcceptInvite !== 'function') {
-                failed++;
-                return;
-            }
+    if (!code || !uniqueSocks.length) {
+        return { total: uniqueSocks.length, success, already, requested, failed, errorCounts };
+    }
+
+    // Stagger node start so 50+ Heroku servers don't hammer WhatsApp invite server in the exact same 100ms
+    if (initialDelayMs > 0) {
+        await sleep(Math.min(12000, initialDelayMs));
+    }
+
+    // Sequential/paced join (just like .chfollow) + 3-attempt backoff retry on rate-overlimit
+    for (let i = 0; i < uniqueSocks.length; i++) {
+        const s = uniqueSocks[i];
+        if (typeof s.groupAcceptInvite !== 'function') {
+            failed++;
+            errorCounts['unsupported'] = (errorCounts['unsupported'] || 0) + 1;
+            continue;
+        }
+
+        let outcome = 'failed';
+        let lastErr = 'unknown';
+
+        for (let attempt = 1; attempt <= 3; attempt++) {
             try {
                 await withTimeout(s.groupAcceptInvite(code), 10000, 'Group join timeout');
-                success++;
+                outcome = 'success';
+                break;
             } catch (err) {
                 const msg = String(err?.message || err?.data || err || '');
+                lastErr = msg.slice(0, 60) || 'error';
                 if (/already|conflict|409|participant/i.test(msg)) {
-                    already++;
-                } else if (/approval|request|202|pending|admin|membership/i.test(msg)) {
-                    requested++;
-                } else {
-                    failed++;
+                    outcome = 'already';
+                    break;
+                }
+                if (/approval|request|202|pending|membership/i.test(msg)) {
+                    outcome = 'requested';
+                    break;
+                }
+                // Permanent link/ban errors -> do not retry
+                if (/revoked|gone|410|404|not-found|invalid|closed|removed|banned/i.test(msg)) {
+                    break;
+                }
+                // Transient rate-limit / timeout / 429 / 500 -> backoff retry
+                if (attempt < 3) {
+                    const backoff = attempt * 1800 + Math.floor(Math.random() * 1200);
+                    await sleep(backoff);
                 }
             }
-        }));
-        if (i + BATCH < socks.length) await sleep(350);
+        }
+
+        if (outcome === 'success') success++;
+        else if (outcome === 'already') already++;
+        else if (outcome === 'requested') requested++;
+        else {
+            failed++;
+            errorCounts[lastErr] = (errorCounts[lastErr] || 0) + 1;
+        }
+
+        if (i < uniqueSocks.length - 1) {
+            await sleep(950 + Math.floor(Math.random() * 450));
+        }
     }
 
-    return { total: socks.length, success, already, requested, failed };
+    return { total: uniqueSocks.length, success, already, requested, failed, errorCounts };
 }
 
 async function executeLeaveAll(socks, targetJid, isCommunity = false) {
@@ -313,6 +359,7 @@ function summarizeClusterNodes(clusterResults, mode = 'join') {
     let nodesReached = 0;
     let nodesQueued = 0;
 
+    const errorSummary = {};
     const items = Array.isArray(clusterResults) ? clusterResults : Object.values(clusterResults || {});
     for (const r of items) {
         if (!r || !r.ok || r.error) continue;
@@ -328,9 +375,14 @@ function summarizeClusterNodes(clusterResults, mode = 'join') {
         cAlready += Number(d.already || 0);
         cRequested += Number(d.requested || 0);
         cFailed += Number(d.failed || 0);
+        if (d.errorCounts && typeof d.errorCounts === 'object') {
+            for (const [k, v] of Object.entries(d.errorCounts)) {
+                errorSummary[k] = (errorSummary[k] || 0) + Number(v || 0);
+            }
+        }
     }
 
-    return { cSessions, cSuccess, cAlready, cRequested, cFailed, nodesReached, nodesQueued, mode };
+    return { cSessions, cSuccess, cAlready, cRequested, cFailed, nodesReached, nodesQueued, errorSummary, mode };
 }
 
 async function joingcallCommand(sock, from, msg, args, isMasterOwner) {
@@ -380,7 +432,17 @@ async function joingcallCommand(sock, from, msg, args, isMasterOwner) {
     const totalRequested = localStats.requested + cStats.cRequested;
     const totalFailed = localStats.failed + cStats.cFailed;
 
-    await sock.sendMessage(from, { react: { text: (totalSuccess + totalAlready + cStats.nodesQueued) > 0 ? '✅' : '⚠️', key: msg.key } }).catch(() => {});
+    const mergedErrors = { ...(localStats.errorCounts || {}) };
+    for (const [k, v] of Object.entries(cStats.errorSummary || {})) {
+        mergedErrors[k] = (mergedErrors[k] || 0) + v;
+    }
+    const topErrs = Object.entries(mergedErrors)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 3)
+        .map(([k, v]) => `${k} (${v})`)
+        .join(', ');
+
+    await sock.sendMessage(from, { react: { text: (totalSuccess + totalAlready + totalRequested + cStats.nodesQueued) > 0 ? '✅' : '⚠️', key: msg.key } }).catch(() => {});
 
     return sock.sendMessage(from, {
         text:
@@ -389,12 +451,13 @@ async function joingcallCommand(sock, from, msg, args, isMasterOwner) {
             (meta.jid ? `┃ 🆔 *JID:* \`${meta.jid}\`\n` : '') +
             `┃ 🔗 *Invite Code:* \`${code}\`\n` +
             `┃ 🖥️ *Cluster Nodes:* 1 Main + ${cStats.nodesReached} Remote\n` +
-            `┃ 📱 *Total Sessions:* ${totalSessions}${cStats.nodesQueued ? ` (+${cStats.nodesQueued} queued nodes)` : ''}\n` +
+            `┃ 📱 *Total Sessions:* ${totalSessions}${cStats.nodesQueued ? ` (+${cStats.nodesQueued} servers finishing in background)` : ''}\n` +
             `┃\n` +
             `┃ ✅ *Joined Now:* ${totalSuccess}\n` +
             `┃ 📌 *Already Joined:* ${totalAlready}\n` +
             (totalRequested > 0 ? `┃ ⏳ *Approval Sent:* ${totalRequested}\n` : '') +
             `┃ ❌ *Failed:* ${totalFailed}\n` +
+            (topErrs ? `┃ ⚠️ *Top Reasons:* ${topErrs}\n` : '') +
             `╰━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷\n` +
             `💡 *Tip:* Agar ghalti se join ho jaye to \`.leftgcall https://chat.whatsapp.com/${code}\` (ya group mein \`.leftgcall\`) se sab bots ek sath leave karwa sakte hain!`
     }, { quoted: msg });

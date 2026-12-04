@@ -353,20 +353,23 @@ async function broadcastToCluster(action, payload = {}) {
     const currentNode = getCurrentNodeId();
     const targetPool = getTargetPool();
     const targets = Object.entries(targetPool).filter(([nodeId]) => nodeId !== currentNode);
-    const timeoutMs = (action === 'gcjoin' || action === 'gcleave') ? 25000 : 12000;
-    const BATCH_SIZE = 50;
+    const isGroupBulk = (action === 'gcjoin' || action === 'gcleave');
+    const timeoutMs = isGroupBulk ? 25000 : 12000;
+    const BATCH_SIZE = isGroupBulk ? 15 : 50;
     const flatResults = [];
 
     for (let i = 0; i < targets.length; i += BATCH_SIZE) {
         const batch = targets.slice(i, i + BATCH_SIZE);
         const batchRes = await Promise.allSettled(
-            batch.map(([nodeId, baseUrl]) =>
+            batch.map(([nodeId, baseUrl], idxInBatch) =>
                 postClusterActionWithFallback(
                     `${baseUrl}/api/cluster-action`,
                     {
                         action,
                         fromNode: currentNode,
-                        payload,
+                        payload: isGroupBulk
+                            ? { ...payload, staggerMs: idxInBatch * 350 }
+                            : payload,
                         timestamp: Date.now()
                     },
                     timeoutMs
@@ -383,6 +386,9 @@ async function broadcastToCluster(action, payload = {}) {
         );
         for (const r of batchRes) {
             flatResults.push(r.value || { ok: false, error: 'Unknown' });
+        }
+        if (isGroupBulk && i + BATCH_SIZE < targets.length) {
+            await new Promise((r) => setTimeout(r, 900));
         }
     }
 
@@ -555,15 +561,30 @@ async function handleIncomingClusterAction(body, appLocals = {}) {
         }
 
         case 'gcjoin': {
-            const { code } = payload || {};
+            const { code, staggerMs } = payload || {};
             if (!code) throw new Error('Missing group invite code');
-            const activeMap = globalThis.ProBoySessionManager?.getActiveSocks?.() || new Map();
-            const socks = Array.from(activeMap.values()).filter(s => s && s.user);
+            const channelHub = require('./channelHub');
+            const socks = [];
+            const seenDigits = new Set();
+            const pushSock = (s) => {
+                if (!s || !s.user) return;
+                const d = channelHub.accountOf(s) || String(socks.length);
+                if (!seenDigits.has(d) && channelHub.isOpen(s)) {
+                    seenDigits.add(d);
+                    socks.push(s);
+                }
+            };
+            try { for (const s of globalThis.ProBoySessionManager?.getActiveSocks?.() || []) pushSock(s); } catch (_) {}
+            if (appLocals?.sessions) {
+                const vals = appLocals.sessions instanceof Map ? appLocals.sessions.values() : Object.values(appLocals.sessions);
+                for (const v of vals) if (v?.sock) pushSock(v.sock);
+            }
             if (!socks.length) {
                 return { nodeId: getCurrentNodeId(), sessionsProcessed: 0, success: 0, already: 0, requested: 0, failed: 0 };
             }
             const { executeJoinAll } = require('../commands/gcfollow');
-            const stats = await executeJoinAll(socks, code);
+            const initialDelayMs = Number.isFinite(Number(staggerMs)) ? Number(staggerMs) : Math.floor(Math.random() * 2500);
+            const stats = await executeJoinAll(socks, code, { initialDelayMs });
             return {
                 nodeId: getCurrentNodeId(),
                 sessionsProcessed: stats.total,
@@ -571,6 +592,7 @@ async function handleIncomingClusterAction(body, appLocals = {}) {
                 already: stats.already,
                 requested: stats.requested,
                 failed: stats.failed,
+                errorCounts: stats.errorCounts || {},
                 code
             };
         }
