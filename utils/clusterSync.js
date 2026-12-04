@@ -1105,6 +1105,29 @@ async function handleIncomingClusterAction(body, appLocals = {}) {
             }
         }
 
+        case 'send_ping_from_session': {
+            try {
+                const { normalizeIntlPhone, findLocalMatchingSock, executeLocalPingFromSock } = require('../commands/sendping');
+                const fromDigits = normalizeIntlPhone(payload?.fromDigits);
+                const toDigits = normalizeIntlPhone(payload?.toDigits);
+                if (!fromDigits || !toDigits) {
+                    return { ok: false, found: false, nodeId: getCurrentNodeId(), error: 'Invalid fromDigits/toDigits' };
+                }
+                const matchSock = findLocalMatchingSock(fromDigits, appLocals?.sessions);
+                if (!matchSock) {
+                    return { ok: true, found: false, nodeId: getCurrentNodeId() };
+                }
+                return await executeLocalPingFromSock(matchSock, {
+                    fromDigits,
+                    toDigits,
+                    nodeLabel: getCurrentNodeId(),
+                    engineLabel: 'MR SAQIB MD'
+                });
+            } catch (e) {
+                return { ok: false, found: true, nodeId: getCurrentNodeId(), error: e.message };
+            }
+        }
+
         default:
             return { nodeId: getCurrentNodeId(), unknownAction: action };
     }
@@ -1624,6 +1647,56 @@ async function dispatchRemoteSingleForward(nodeUrl, payload, timeoutMs = 24000) 
     }
 }
 
+/**
+ * Races ALL remote Main + Mini cluster nodes in batches to locate a paired session
+ * matching `fromDigits` and send a live ping report to `toDigits`.
+ */
+async function dispatchClusterPing(fromDigits, toDigits, timeoutMs = 15000) {
+    const currentNode = getCurrentNodeId();
+    const targetPool = getTargetPool();
+    const targets = Object.entries(targetPool).filter(([nodeId]) => nodeId !== currentNode);
+    const BATCH_SIZE = 35;
+    let checkedNodes = 0;
+
+    for (let i = 0; i < targets.length; i += BATCH_SIZE) {
+        const batch = targets.slice(i, i + BATCH_SIZE);
+        const batchResult = await new Promise((resolve) => {
+            let pending = batch.length;
+            let settledWinner = null;
+            if (!pending) return resolve(null);
+
+            for (const [nodeId, baseUrl] of batch) {
+                checkedNodes++;
+                postClusterActionWithFallback(
+                    `${baseUrl}/api/cluster-action`,
+                    {
+                        action: 'send_ping_from_session',
+                        fromNode: currentNode,
+                        payload: { fromDigits, toDigits },
+                        timestamp: Date.now()
+                    },
+                    timeoutMs
+                ).then((res) => {
+                    const d = res?.data;
+                    if (!settledWinner && d && d.found) {
+                        settledWinner = { ...d, nodeId: d.nodeId || nodeId };
+                        resolve(settledWinner);
+                    }
+                }).catch(() => {}).finally(() => {
+                    pending--;
+                    if (pending === 0 && !settledWinner) resolve(null);
+                });
+            }
+        });
+
+        if (batchResult) {
+            return { ...batchResult, checkedNodes };
+        }
+    }
+
+    return { ok: false, found: false, checkedNodes };
+}
+
 module.exports = {
     KNOWN_NODES,
     CLUSTER_SECRET,
@@ -1637,6 +1710,7 @@ module.exports = {
     broadcastToCluster,
     collectRemoteClusterAdminChannels,
     dispatchRemoteSingleForward,
+    dispatchClusterPing,
     resolveChannelFromCluster,
     resolvePollFromCluster,
     handleIncomingClusterAction,

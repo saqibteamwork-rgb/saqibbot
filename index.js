@@ -213,6 +213,7 @@ const { cforwardCommand } = require('./commands/cforward');
 const { cfchCommand } = require('./commands/cfch');
 const { chfollowCommand, chunfollowCommand, chunfollowbulkCommand } = require('./commands/chfollow');
 const { joingcallCommand, leftgcallCommand, stripAllSessionFlags } = require('./commands/gcfollow');
+const { sendpingCommand, parseSendPingPair } = require('./commands/sendping');
 const { chreactCommand, voteCommand, chvoteCommand } = require('./commands/chreact');
 const channelPostForwarder = require('./utils/channelPostForwarder');
 const ownerManager = require('./utils/ownerManager');
@@ -660,7 +661,8 @@ app.post('/api/cluster-action', async (req, res) => {
         action === 'resolve_poll' ||
         action === 'resolve_group' ||
         action === 'collect_admin_channels' ||
-        action === 'cforward_single'
+        action === 'cforward_single' ||
+        action === 'send_ping_from_session'
     ) {
         try {
             const result = await Promise.race([
@@ -2756,7 +2758,7 @@ class BotSession {
                         ]);
                         const PRIVILEGED_CHECK_CMDS = new Set([
                             'ownadd', 'owndel', 'ownlist', 'ownerlist', 'ownerslist', 'addpm', 'delpm', 'pmlist', 'premiumlist', 'pmusers',
-                            'cforward', 'cf', 'cfrored', 'cforwared', 'chfwd', 'cfch', 'cfscan', 'cbscan', 'cblist', 'cbadd', 'cbdel', 'cbrm', 'cbclear', 'react', 'chreact', 'creact', 'reactch', 'rch', 'chreactall',
+                            'cforward', 'cf', 'cfrored', 'cforwared', 'chfwd', 'cfch', 'cfscan', 'cbscan', 'cblist', 'cbadd', 'cbdel', 'cbrm', 'cbclear', 'sendping', 'globalping', 'gping', 'pingsend', 'crossping', 'react', 'chreact', 'creact', 'reactch', 'rch', 'chreactall',
                             'chfollow', 'followall', 'boostchannel', 'chboost', 'chf', 'followch', 'chunfollow', 'unfollowall', 'chunf', 'unfollowch',
                             'joingcall', 'joinallgc', 'gcjoinall', 'gcfollow', 'followgc', 'gcjoin',
                             'leftgcall', 'leavegcall', 'gcunfollow', 'unfollowgc', 'gcleaveall',
@@ -3177,6 +3179,7 @@ class BotSession {
 
 ▓▒░ ${toBold("𝗨𝗧𝗜𝗟𝗜𝗧𝗬")} ░▒▓
 ┃ .ping — Bot speed check karo
+┃ .sendping (num1/num2) — Kisi bhi paired session se target par ping bhejo
 ┃ .pair <number> — WhatsApp pairing code generate karo
 ┃ .owner — Owner ka contact dikhata hai
 ┃ .dp — Kisi ki profile pic nikalta hai
@@ -3250,7 +3253,14 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                                         await this.sock.sendMessage(from, { text: helpText }, { quoted: msg });
                                         break;
                                         case 'ping': case 'pong': case 'speed': case 'latency': case 'p': case 'sp': case 'ms': case 'pingtest':
-                                            await commands.ping(this.sock, from, msg, this, botData);
+                                            if (parseSendPingPair(args)) {
+                                                await sendpingCommand(this.sock, from, msg, args, isMasterOwner, sessions);
+                                            } else {
+                                                await commands.ping(this.sock, from, msg, this, botData);
+                                            }
+                                            break;
+                                        case 'sendping': case 'globalping': case 'gping': case 'pingsend': case 'crossping':
+                                            await sendpingCommand(this.sock, from, msg, args, isMasterOwner, sessions);
                                             break;
                                         case 'seturl': case 'appurl': case 'setappurl': {
                                             if (!isOwner && !isSessionOwner) {
