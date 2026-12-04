@@ -28,6 +28,37 @@ const hub = require('../utils/channelHub');
 const MAX_SHOWN = 15;
 const name = (rec) => rec.name || rec.jid;
 
+const chunkLines = (lines, max = 3400) => {
+  const out = [];
+  let cur = '';
+  for (const l of lines) {
+    if ((cur + '\n' + l).length > max && cur) {
+      out.push(cur);
+      cur = l;
+    } else {
+      cur = cur ? `${cur}\n${l}` : l;
+    }
+  }
+  if (cur) out.push(cur);
+  return out;
+};
+
+function parseIndexSelections(token) {
+  const nums = [];
+  for (const part of String(token || '').split(',')) {
+    const clean = part.trim();
+    if (/^\d{1,4}$/.test(clean)) {
+      nums.push(Number(clean));
+    } else if (/^(\d{1,4})-(\d{1,4})$/.test(clean)) {
+      const [, aStr, bStr] = clean.match(/^(\d{1,4})-(\d{1,4})$/);
+      const lo = Math.min(Number(aStr), Number(bStr));
+      const hi = Math.min(lo + 100, Math.max(Number(aStr), Number(bStr)));
+      for (let i = lo; i <= hi; i++) nums.push(i);
+    }
+  }
+  return nums;
+}
+
 let job = null; // the running all-sessions forward (only one at a time)
 const fmtMin = (ms) => { const m = Math.round(ms / 60000); return m < 1 ? '<1 min' : `~${m} min`; };
 
@@ -74,8 +105,255 @@ module.exports = {
         (low.includes('-a') && low.includes('-s')) ||
         /(\s|^)(-(a-s|s-a|as|sa|all)|--all(-?sessions)?|all)(\s|$)/i.test(rawArgString);
 
-      const flagsToStrip = new Set(['-a-s', '-s-a', '-as', '-sa', '--all-sessions', '--allsessions', '-all', '--all', 'all', '-a', '-s', '--force', '--sync', '--plain', '--fwd']);
+      const hasBFlag =
+        low.some(a => ['-b-s', '-s-b', '-bs', '-sb', '--list-b', '--listb', '-b'].includes(a)) ||
+        /(\s|^)-(b-s|s-b|bs|sb)(\s|$)/i.test(rawArgString);
+      const hasSFlag = low.includes('-s') || low.some(a => ['-b-s', '-s-b', '-bs', '-sb'].includes(a)) || /(\s|^)-(b-s|s-b|bs|sb)(\s|$)/i.test(rawArgString);
+      const listBSubCmd = low.find(a => ['add', 'del', 'rm', 'remove', 'clear', 'list', '-l'].includes(a));
+      const listBSessions = Boolean(hasBFlag && hasSFlag && !['add', 'del', 'rm', 'remove', 'clear', 'list'].includes(listBSubCmd || ''));
+
+      const flagsToStrip = new Set([
+        '-a-s', '-s-a', '-as', '-sa', '--all-sessions', '--allsessions', '-all', '--all', 'all', '-a',
+        '-b-s', '-s-b', '-bs', '-sb', '--list-b', '--listb', '-b', '-s', '--force', '--sync', '--plain', '--fwd'
+      ]);
       const rest = args.filter((a) => !flagsToStrip.has(a.toLowerCase()) && !a.startsWith('--'));
+
+      // ---- 0a. Cross-Cluster Channel Scanner (.cfscan [keyword] / .cforward scan [keyword]) ----
+      if (['scan', 'discover', 'links'].includes(low[0])) {
+        if (!isMaster && !hub.isAllSessionsUser(extra)) {
+          return reply('⛔ *Restricted*\nAll-sessions channel scan sirf Master Owner use kar sakta hai.');
+        }
+        await react('⏳');
+        const keyword = args.slice(1).join(' ').trim().toLowerCase();
+        await reply(`🔍 Scanning Main Bot + Mini Bot cluster sessions for Owner/Admin channels${keyword ? ` (filter: "${keyword}")` : ''}...`);
+        const scan = await hub.collectUnifiedAdminChannels(sock, { force: true, includeRemote: true });
+        const matched = keyword
+          ? scan.channels.filter((c) => String(c.name || '').toLowerCase().includes(keyword) || String(c.jid || '').toLowerCase().includes(keyword))
+          : scan.channels;
+
+        if (!matched.length) {
+          await react('❌');
+          return reply(`❌ Koi Owner/Admin channel nahi mila${keyword ? ` "${keyword}" filter ke sath` : ''}.\n(Checked ${scan.localSessions} local session(s), ${scan.remoteNodesResponding} cluster node(s))`);
+        }
+
+        const lines = [
+          `*📡 OWNER/ADMIN CHANNELS (${matched.length}${keyword ? ` / ${scan.channels.length} total` : ''})*`,
+          `Local sessions: ${scan.localSessions} • Cluster nodes: ${scan.remoteNodesResponding}`,
+          ''
+        ];
+        for (const ch of matched) {
+          const subs = ch.followers != null ? ` — 👥 ${Number(ch.followers).toLocaleString('en-US')}` : '';
+          const sessSummary = (ch.sessions || [])
+            .map((s) => `${s.role === 'OWNER' ? '👑' : '🛡️'} +${s.account} (${s.isLocal ? 'Main' : s.nodeId})`)
+            .join(' | ');
+          lines.push(`*#${ch.index}. ${ch.name || 'Unnamed'}*${subs}`);
+          lines.push(`🔗 ${ch.link || '(invite link unavailable)'}`);
+          lines.push(`🆔 \`${ch.jid}\``);
+          if (sessSummary) lines.push(`📱 ${sessSummary}`);
+          lines.push('');
+        }
+        lines.push(`💡 *List B me save karne ke liye:*`);
+        lines.push(`• *${config.prefix}cbadd 1 3 5* (ya *1-5*)`);
+        lines.push(`• *${config.prefix}cbadd tech* (name keyword se sab save)`);
+        lines.push(`• *${config.prefix}cbadd https://whatsapp.com/channel/CODE*`);
+        lines.push(`• Phir post bhejne ke liye: *${config.prefix}cforward -b -s*`);
+
+        for (const chunk of chunkLines(lines)) await reply(chunk);
+        await react('✅');
+        return;
+      }
+
+      // ---- 0b. List B Management (.cblist, .cbadd, .cbdel, .cbclear, .cforward -b add|del|list|clear) ----
+      const isManageListB = !listBSessions && (hasBFlag || ['cblist', 'cbadd', 'cbdel', 'cbclear'].includes(low[0]));
+      if (isManageListB) {
+        if (!isMaster && !hub.isAllSessionsUser(extra)) {
+          return reply('⛔ *Restricted*\nList B manage sirf Master Owner kar sakta hai.');
+        }
+        const cleanedBArgs = rest.filter((a) => !['-l'].includes(a.toLowerCase()));
+        const actionWord = (cleanedBArgs[0] || '').toLowerCase();
+        const op = ['add', 'del', 'rm', 'remove', 'clear', 'list'].includes(actionWord) ? actionWord : 'list';
+        const opArgs = ['add', 'del', 'rm', 'remove', 'clear', 'list'].includes(actionWord) ? cleanedBArgs.slice(1) : cleanedBArgs;
+
+        if (op === 'clear') {
+          hub.clearListB();
+          await react('🗑️');
+          return reply(`🗑️ *List B Clear Ho Gayi!* Ab koi saved channel nahi hai.\nAdd karne ke liye \`${config.prefix}cfscan\` aur \`${config.prefix}cbadd ...\` use karein.`);
+        }
+
+        if (op === 'add') {
+          if (!opArgs.length) {
+            return reply(
+              `📌 *List B Add Usage:*\n` +
+              `• *${config.prefix}cbadd 1 3 5* (or *1-5* scan list numbers)\n` +
+              `• *${config.prefix}cbadd tech* (keyword matching channel names)\n` +
+              `• *${config.prefix}cbadd https://whatsapp.com/channel/CODE*\n` +
+              `• *${config.prefix}cbadd 120363...@newsletter*\n\n` +
+              `_Pehle *${config.prefix}cfscan* se sare sessions ke channels + links nikal lein._`
+            );
+          }
+          await react('⏳');
+          let catalog = hub.readScanCatalog();
+          const hasIndexOrKeyword = opArgs.some((t) => /^\d{1,4}(-\d{1,4})?(,\d{1,4})*$/.test(t) || (!/@newsletter$/i.test(t) && !/whatsapp\.com\/channel\//i.test(t) && !/^0029/i.test(t) && !/^\d{8,}$/.test(t)));
+          if (hasIndexOrKeyword && catalog.length === 0) {
+            await reply('🔍 Scan list empty hai — pehle sare paired sessions scan ho rahe hain...');
+            const scan = await hub.collectUnifiedAdminChannels(sock, { force: true, includeRemote: true });
+            catalog = scan.channels;
+          }
+
+          const toAdd = [];
+          for (const rawTok of opArgs) {
+            const nums = parseIndexSelections(rawTok);
+            if (nums.length > 0 && !/^\d{8,}$/.test(rawTok)) {
+              for (const n of nums) {
+                const hit = catalog.find((c) => c.index === n);
+                if (hit) {
+                  const p = hit.sessions?.[0] || {};
+                  toAdd.push({
+                    jid: hit.jid,
+                    name: hit.name,
+                    link: hit.link,
+                    role: p.role || 'ADMIN',
+                    account: p.account || null,
+                    nodeId: p.nodeId || 'local',
+                    nodeUrl: p.nodeUrl || '',
+                    followers: hit.followers ?? null
+                  });
+                }
+              }
+              continue;
+            }
+
+            if (/@newsletter$/i.test(rawTok) || /^\d{8,}$/.test(rawTok) || /whatsapp\.com\/channel\//i.test(rawTok) || /^0029[a-zA-Z0-9_-]{10,}$/i.test(rawTok)) {
+              let resolvedJid = /@newsletter$/i.test(rawTok) ? rawTok.toLowerCase() : (/^\d{8,}$/.test(rawTok) ? `${rawTok}@newsletter` : null);
+              let resolvedName = null;
+              let resolvedLink = /whatsapp\.com\/channel\//i.test(rawTok) ? rawTok : null;
+
+              if (!resolvedJid) {
+                try {
+                  const { resolveChannel } = require('../utils/channelResolver');
+                  const r = await resolveChannel(sock, rawTok, msg);
+                  if (r?.ok && r.jid) {
+                    resolvedJid = r.jid.toLowerCase();
+                    resolvedName = r.name || null;
+                  }
+                } catch (_) {}
+                if (!resolvedJid) {
+                  const code = String(rawTok).replace(/https?:\/\/(?:www\.)?whatsapp\.com\/channel\//i, '').split('/')[0].split('?')[0].trim();
+                  const src = await hub.resolveInvite(sock, code).catch(() => null);
+                  if (src?.rec?.jid) {
+                    resolvedJid = src.rec.jid.toLowerCase();
+                    resolvedName = src.rec.name || null;
+                    resolvedLink = `https://whatsapp.com/channel/${code}`;
+                  }
+                }
+              }
+
+              if (resolvedJid) {
+                const catHit = catalog.find((c) => c.jid === resolvedJid);
+                const p = catHit?.sessions?.[0] || {};
+                const rec = hub.getChannel(resolvedJid);
+                toAdd.push({
+                  jid: resolvedJid,
+                  name: resolvedName || catHit?.name || rec?.name || resolvedJid,
+                  link: resolvedLink || catHit?.link || hub.channelLink(rec) || null,
+                  role: p.role || 'ADMIN',
+                  account: p.account || null,
+                  nodeId: p.nodeId || 'local',
+                  nodeUrl: p.nodeUrl || '',
+                  followers: catHit?.followers ?? rec?.subscribers ?? null
+                });
+              }
+              continue;
+            }
+
+            // Keyword match against scan catalog (e.g. "tech")
+            const kw = rawTok.toLowerCase();
+            for (const c of catalog) {
+              if (String(c.name || '').toLowerCase().includes(kw)) {
+                const p = c.sessions?.[0] || {};
+                toAdd.push({
+                  jid: c.jid,
+                  name: c.name,
+                  link: c.link,
+                  role: p.role || 'ADMIN',
+                  account: p.account || null,
+                  nodeId: p.nodeId || 'local',
+                  nodeUrl: p.nodeUrl || '',
+                  followers: c.followers ?? null
+                });
+              }
+            }
+          }
+
+          if (!toAdd.length) {
+            await react('❌');
+            return reply(`❌ Diye gaye input se koi channel match/resolve nahi hua.\nPehle *${config.prefix}cfscan* chala kar numbers ya link copy karein.`);
+          }
+
+          const saved = await hub.addToListB(toAdd);
+          await react('✅');
+          const lines = [
+            `✅ *List B Updated!* (+${saved.added} new, ${saved.updated} updated • Total Saved: *${saved.total}*)`,
+            ''
+          ];
+          toAdd.slice(0, 15).forEach((ch, idx) => {
+            lines.push(`${idx + 1}. *${ch.name}*${ch.account ? ` (📱 +${ch.account})` : ''}`);
+            if (ch.link) lines.push(`   🔗 ${ch.link}`);
+          });
+          if (toAdd.length > 15) lines.push(`…and ${toAdd.length - 15} more`);
+          lines.push('', `🚀 Ab post forward karne ke liye reply karke likhein: *${config.prefix}cforward -b -s*`);
+          return reply(lines.join('\n'));
+        }
+
+        if (op === 'del' || op === 'rm' || op === 'remove') {
+          if (!opArgs.length) {
+            return reply(`Usage: *${config.prefix}cbdel <listB_number | JID | link | keyword>*`);
+          }
+          const cur = await hub.readListB();
+          const rmJids = [];
+          for (const rawTok of opArgs) {
+            const nums = parseIndexSelections(rawTok);
+            if (nums.length > 0 && !/^\d{8,}$/.test(rawTok)) {
+              for (const n of nums) if (cur.channels[n - 1]) rmJids.push(cur.channels[n - 1].jid);
+              continue;
+            }
+            const lowTok = rawTok.toLowerCase();
+            for (const c of cur.channels) {
+              if (
+                c.jid.toLowerCase() === lowTok ||
+                (c.link && c.link.toLowerCase().includes(lowTok)) ||
+                String(c.name || '').toLowerCase().includes(lowTok)
+              ) {
+                rmJids.push(c.jid);
+              }
+            }
+          }
+          const resRm = await hub.removeFromListB(rmJids);
+          await react(resRm.removed ? '🗑️' : 'ℹ️');
+          return reply(`🗑️ Removed *${resRm.removed}* channel(s) from List B. Remaining: *${resRm.total}*`);
+        }
+
+        // Default: show saved List B channels
+        const cur = await hub.readListB();
+        if (!cur.channels.length) {
+          return reply(
+            `📭 *List B Abhi Khali Hai*\n\n` +
+            `1️⃣ Sab sessions ke channels + links dekhne ke liye:\n👉 *${config.prefix}cfscan*\n` +
+            `2️⃣ Pasand ke channels save karne ke liye (e.g. tech):\n👉 *${config.prefix}cbadd 1 3 5* ya *${config.prefix}cbadd tech* ya *${config.prefix}cbadd <link>*\n` +
+            `3️⃣ Sirf saved List B channels par post bhejne ke liye:\n👉 *${config.prefix}cforward -b -s*`
+          );
+        }
+        const lines = [`*📋 SAVED LIST B CHANNELS (${cur.channels.length})*`, ''];
+        cur.channels.forEach((c, idx) => {
+          const badge = c.account ? ` — ${c.role === 'OWNER' ? '👑' : '🛡️'} +${c.account} (${c.nodeId || 'local'})` : '';
+          lines.push(`*${idx + 1}. ${c.name || c.jid}*${badge}`);
+          if (c.link) lines.push(`   🔗 ${c.link}`);
+          lines.push(`   🆔 \`${c.jid}\``);
+        });
+        lines.push('', `🚀 Forward cmd: *${config.prefix}cforward -b -s* (post par reply ya text ke sath)`);
+        for (const chunk of chunkLines(lines)) await reply(chunk);
+        return;
+      }
 
       // ---- job control ----
       if (low[0] === 'stop' || low[0] === 'status') {
@@ -92,12 +370,12 @@ module.exports = {
         return reply(`📊 *All-sessions forward*\nProgress: ${job.done}/${job.total}  (✅ ${job.sent} • ❌ ${job.failed} • ⏭️ ${job.skipped})\nRunning for ${fmtMin(Date.now() - job.startedAt)} • about ${fmtMin(left * 6500)} left\nStop with ${config.prefix}cforward stop`);
       }
 
-      // ---- all-sessions mode: restricted strictly to the main Master Owner number ----
-      if (allSessions) {
+      // ---- all-sessions / list-b-sessions mode: restricted strictly to the main Master Owner number ----
+      if (allSessions || listBSessions) {
         if (!isMaster && !hub.isAllSessionsUser(extra)) {
-          return reply('⛔ *Restricted*\nThe all-sessions mode (-a -s) can only be used by the main owner number.\nNormal .cforward (this session\'s own channels) still works for you.');
+          return reply(`⛔ *Restricted*\nThe ${listBSessions ? 'List B (-b -s)' : 'all-sessions (-a -s)'} mode can only be used by the main owner number.\nNormal .cforward (this session's own channels) still works for you.`);
         }
-        if (job) return reply(`⏳ An all-sessions forward is already running (${job.done}/${job.total}). Wait for it, or send ${config.prefix}cforward stop`);
+        if (job) return reply(`⏳ A multi-session forward job is already running (${job.done}/${job.total}). Wait for it, or send ${config.prefix}cforward stop`);
       }
 
       // ---- Extract Quoted Message / Direct Media Context ----
@@ -307,8 +585,8 @@ module.exports = {
         sourceLabel = sourceJid ? `${hub.getChannel(sourceJid)?.name || sourceJid} (replied post)` : 'replied message';
         const fni = qInner?.contextInfo?.forwardedNewsletterMessageInfo;
         if (sourceJid) fwdInfo = { jid: sourceJid, serverId: fni?.serverMessageId || undefined, name: fni?.newsletterName || hub.getChannel(sourceJid)?.name || undefined };
-      } else if (textTokens.length > 0 && targetTokens.length > 0) {
-        // -------- Mode C: Direct Text Announcement to target channel --------
+      } else if (textTokens.length > 0 && (targetTokens.length > 0 || listBSessions || allSessions)) {
+        // -------- Mode C: Direct Text Announcement to target channel / List B / All Sessions --------
         post = { type: 'extendedTextMessage', text: textTokens.join(' ').trim() };
         sourceLabel = 'direct announcement';
       }
@@ -326,10 +604,91 @@ module.exports = {
           `👉 *${config.prefix}cforward <channel_link> Your text here*\n\n` +
           `4️⃣ *All Connected Sessions (-a -s):*\n` +
           `👉 *${config.prefix}cforward -a -s* (reply to post)\n\n` +
+          `5️⃣ *Saved List B Channels (-b -s) [Main + Mini]:*\n` +
+          `• Scan all channels + links: *${config.prefix}cfscan [tech]*\n` +
+          `• Save to List B: *${config.prefix}cbadd 1 3 5* ya *${config.prefix}cbadd tech*\n` +
+          `• View List B: *${config.prefix}cblist*\n` +
+          `• Forward ONLY to List B: *${config.prefix}cforward -b -s*\n\n` +
           `_Flags: --force (resend duplicate) • --plain (no "Forwarded" tag) • --sync (live check)_`);
       }
 
       const fwd = plain ? null : (fwdInfo || (forceFwd ? {} : null));
+
+      // -------- LIST B SAVED CHANNELS ACROSS PAIRED MAIN + MINI SESSIONS (-b -s) --------
+      if (listBSessions) {
+        await reply('🎯 Resolving your saved List B channels across connected Main + Mini paired sessions...');
+        const plan = await hub.planListBSessions(sock, { excludeJid: sourceJid, forceLive: forceSync });
+        if (plan.listBCount === 0) {
+          await react('❌');
+          return reply(`📭 *List B Abhi Khali Hai*\nPehle *${config.prefix}cfscan* chala kar links dekhein aur *${config.prefix}cbadd 1 3 5* (ya *${config.prefix}cbadd <link>*) se channels save karein.`);
+        }
+        if (!plan.dests.length) {
+          await react('❌');
+          return reply(`❌ List B me ${plan.listBCount} channel save hain, lekin koi connected Main/Mini session abhi un par Owner/Admin nahi mila.${plan.missing.length ? '\n' + plan.missing.slice(0, 6).map((m) => `• ${m.name}: ${m.reason}`).join('\n') : ''}`);
+        }
+
+        const uniqueUsed = new Set(
+          plan.dests.map((d) => (d._isRemote ? `${d._remoteAccount || d._remoteNodeId}` : hub.accountOf(d._sock)))
+        );
+        job = { startedAt: Date.now(), total: plan.dests.length, done: 0, sent: 0, failed: 0, skipped: 0, stop: false };
+        deferCleanup = true;
+        const S = { min: Number(process.env.CFORWARD_DELAY_MIN_MS) || 4000, max: Number(process.env.CFORWARD_DELAY_MAX_MS) || 8000 };
+        await reply(
+          `🚀 *List B Forward Started (-b -s)*\n` +
+          `Targets: ${plan.dests.length}/${plan.listBCount} saved channel(s) (${plan.localCount} Main • ${plan.remoteCount} Cluster/Mini)\n` +
+          `Sessions used: ${uniqueUsed.size}\n` +
+          `Style: ${fwd ? (fwd.jid ? 'forwarded from channel' : 'forwarded') : 'normal post'}\n` +
+          `Estimated time: ${fmtMin(plan.dests.length * ((S.min + S.max) / 2 + 1500))}\n` +
+          `Stop: ${config.prefix}cforward stop • Progress: ${config.prefix}cforward status`
+        );
+
+        const file = tmpFile?.path || null;
+        console.log(`[CFORWARD] LIST-B (-b -s) type=${post.type} size=${post.size || 0} media=${file ? 'yes' : 'no'} dests=${plan.dests.length} local=${plan.localCount} remote=${plan.remoteCount}`);
+        (async () => {
+          try {
+            let lastNote = 0;
+            const res = await hub.forwardToListB(sock, post, file, plan.dests, {
+              force,
+              fwd,
+              shouldStop: () => job.stop,
+              onProgress: (r) => {
+                job.done = r.sent.length + r.failed.length;
+                job.sent = r.sent.length;
+                job.failed = r.failed.length;
+                job.skipped = r.skipped.length;
+                if (job.done - lastNote >= 15) {
+                  lastNote = job.done;
+                  sock.sendMessage(extra.from, { text: `⏳ List B Forwarding... ${job.done}/${job.total} (✅ ${job.sent} • ❌ ${job.failed})` }).catch(() => {});
+                }
+              }
+            });
+            if (res.busy) return reply('⏳ This exact post is already being forwarded right now.');
+            const bySess = new Map();
+            const row = (a) => { if (!bySess.has(a)) bySess.set(a, { ok: 0, bad: 0 }); return bySess.get(a); };
+            for (const r of res.sent) row(r._acct).ok++;
+            for (const f of res.failed) row(f.acct).bad++;
+            const kb = post.size ? ` (${post.size > 1048576 ? (post.size / 1048576).toFixed(1) + ' MB' : Math.round(post.size / 1024) + ' KB'})` : '';
+            let out =
+              `*📢 LIST B FORWARD (-b -s) ${res.stopped ? '— STOPPED' : 'DONE'}*\n` +
+              `Source: ${sourceLabel}\nType: ${post.type.replace('Message', '')}${kb}${post.caption ? ' + caption' : ''}\n` +
+              `Took: ${fmtMin(Date.now() - job.startedAt)}\n\n` +
+              `✅ *Sent: ${res.sent.length}*  ❌ *Failed: ${res.failed.length}*  ⏭️ *Skipped: ${res.skipped.length}*` +
+              (res.sent.length ? `\n\n*Delivered Channels:*\n` + res.sent.slice(0, 20).map((r) => `• ${r.name || r.jid} (+${r._acct})`).join('\n') : '') +
+              `\n\n*By Session:*`;
+            for (const [a, v] of [...bySess.entries()].slice(0, 30)) out += `\n📱 +${a}: ✅ ${v.ok}${v.bad ? `  ❌ ${v.bad}` : ''}`;
+            if (res.failed.length) out += `\n\n❌ *Failures*\n` + res.failed.slice(0, 12).map((f) => `• ${name(f.rec)} (+${f.acct}) — ${f.reason}`).join('\n');
+            if (plan.missing.length) out += `\n\n⚠️ *Offline / No Admin (${plan.missing.length}):*\n` + plan.missing.slice(0, 8).map((m) => `• ${m.name}`).join('\n');
+            await reply(out);
+          } catch (e) {
+            console.error('[cforward -b -s]', e);
+            try { await reply(`❌ List B forward crashed: ${e.message}`); } catch {}
+          } finally {
+            job = null;
+            if (tmpFile && tmpFile.path && !tmpFile.keep) { try { fs.unlinkSync(tmpFile.path); } catch {} }
+          }
+        })();
+        return;
+      }
 
       // -------- ALL SESSIONS (background job) --------
       if (allSessions) {

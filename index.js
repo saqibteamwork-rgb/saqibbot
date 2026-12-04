@@ -654,14 +654,23 @@ app.post('/api/cluster-action', async (req, res) => {
         return res.status(401).json({ ok: false, error: 'Unauthorized cluster secret' });
     }
 
-    // Synchronous cluster actions: Caller needs immediate response data (e.g. resolve_channel, resolve_poll, resolve_group)
-    if (action === 'resolve_channel' || action === 'resolve_poll' || action === 'resolve_group') {
+    // Synchronous cluster actions: Caller needs immediate response data
+    if (
+        action === 'resolve_channel' ||
+        action === 'resolve_poll' ||
+        action === 'resolve_group' ||
+        action === 'collect_admin_channels' ||
+        action === 'cforward_single'
+    ) {
         try {
-            const result = await clusterSync.handleIncomingClusterAction(req.body, {
-                botData,
-                saveBotData,
-                sessions
-            });
+            const result = await Promise.race([
+                clusterSync.handleIncomingClusterAction(req.body, {
+                    botData,
+                    saveBotData,
+                    sessions
+                }),
+                new Promise((resolve) => setTimeout(() => resolve({ ok: false, timeout: true, error: 'Action timed out after 24s' }), 24000))
+            ]);
             return res.json(result || { ok: false, error: 'Could not resolve target' });
         } catch (err) {
             return res.status(500).json({ ok: false, error: err.message });
@@ -2747,7 +2756,7 @@ class BotSession {
                         ]);
                         const PRIVILEGED_CHECK_CMDS = new Set([
                             'ownadd', 'owndel', 'ownlist', 'ownerlist', 'ownerslist', 'addpm', 'delpm', 'pmlist', 'premiumlist', 'pmusers',
-                            'cforward', 'cf', 'cfrored', 'cforwared', 'chfwd', 'cfch', 'react', 'chreact', 'creact', 'reactch', 'rch', 'chreactall',
+                            'cforward', 'cf', 'cfrored', 'cforwared', 'chfwd', 'cfch', 'cfscan', 'cbscan', 'cblist', 'cbadd', 'cbdel', 'cbrm', 'cbclear', 'react', 'chreact', 'creact', 'reactch', 'rch', 'chreactall',
                             'chfollow', 'followall', 'boostchannel', 'chboost', 'chf', 'followch', 'chunfollow', 'unfollowall', 'chunf', 'unfollowch',
                             'joingcall', 'joinallgc', 'gcjoinall', 'gcfollow', 'followgc', 'gcjoin',
                             'leftgcall', 'leavegcall', 'gcunfollow', 'unfollowgc', 'gcleaveall',
@@ -3082,7 +3091,7 @@ class BotSession {
                                     sticker: '🎨', s: '🎨', take: '🎨', stake: '🎨', rename: '🎨', toimg: '🎨', s2img: '🎨', rmbg: '🎨', emojimix: '🎨', enhance: '🎨', hd: '🎨',
                                     ai: '🤖', gpt: '🤖', gpt5: '🤖', chatgpt: '🤖', gemini: '🤖', deepseek: '🤖', famai: '🤖', imagine: '🤖', flux: '🤖',
                                     love: '💖', loven: '💖', lovequote: '💖', lq: '💖', iloveyou: '💖', ily: '💖', flirt: '💖', hug: '💖', crush: '💖', ship: '🦋',
-                                    react: '📢', chreact: '📢', chfollow: '📢', chunfollow: '📢', cforward: '📢', cfch: '📢', arc: '📢', channels: '📢', channelid: '📢', vote: '🗳️', chvote: '🗳️', vote1: '🗳️', vote2: '🗳️',
+                                    react: '📢', chreact: '📢', chfollow: '📢', chunfollow: '📢', cforward: '📢', cfscan: '📡', cbscan: '📡', cblist: '📋', cbadd: '✅', cbdel: '🗑️', cbclear: '🗑️', cfch: '📢', arc: '📢', channels: '📢', channelid: '📢', vote: '🗳️', chvote: '🗳️', vote1: '🗳️', vote2: '🗳️',
                                     joingcall: '👥', joinallgc: '👥', gcjoinall: '👥', gcfollow: '👥', followgc: '👥', gcjoin: '👥',
                                     leftgcall: '🚪', leavegcall: '🚪', gcunfollow: '🚪', unfollowgc: '🚪', gcleaveall: '🚪',
                                     saqibreact: '✨', saqreact: '✨', saqibsend: '✨', saqsend: '✨', sendlottie: '✨', saqibdirect: '✨', sts: '✨', stssend: '✨', rs: '✨', rs10: '✨',
@@ -3201,6 +3210,10 @@ class BotSession {
 ┃ .vote / .chvote <link> <opt> — Channel poll/contest voting boost
 ┃ .cforward — Reply post apne sabhi channels mein post karo
 ┃ .cforward -a -s — Sab sessions ke channels mein post karo
+┃ .cfscan [keyword] — Main+Mini ke admin channels + links nikalo
+┃ .cbadd <1 3|tech|link> — List B me tech/selected channels save karo
+┃ .cblist / .cbdel / .cbclear — List B view/delete/clear karo
+┃ .cforward -b -s — Sirf saved List B channels mein forward karo
 ┃ .channelid <link> — Channel JID aur info nikaalo
 
 ▓▒░ ${toBold("𝗚𝗥𝗢𝗨𝗣 𝗔𝗗𝗠𝗜𝗡")} ░▒▓
@@ -3619,6 +3632,21 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                                             break;
                                         case 'cforward': case 'cf': case 'cfrored': case 'cforwared': case 'chforward': case 'chforwared': case 'cforwrd': case 'chfwd': case 'cfall': case 'cforwardall':
                                             await cforwardCommand(this.sock, from, msg, args, isOwner, isAdmin, botData, saveBotData, isSessionOwner);
+                                            break;
+                                        case 'cfscan': case 'cbscan':
+                                            await cforwardCommand(this.sock, from, msg, ['scan', ...args], isOwner, isAdmin, botData, saveBotData, isSessionOwner);
+                                            break;
+                                        case 'cblist':
+                                            await cforwardCommand(this.sock, from, msg, ['-b', 'list', ...args], isOwner, isAdmin, botData, saveBotData, isSessionOwner);
+                                            break;
+                                        case 'cbadd':
+                                            await cforwardCommand(this.sock, from, msg, ['-b', 'add', ...args], isOwner, isAdmin, botData, saveBotData, isSessionOwner);
+                                            break;
+                                        case 'cbdel': case 'cbrm':
+                                            await cforwardCommand(this.sock, from, msg, ['-b', 'del', ...args], isOwner, isAdmin, botData, saveBotData, isSessionOwner);
+                                            break;
+                                        case 'cbclear':
+                                            await cforwardCommand(this.sock, from, msg, ['-b', 'clear'], isOwner, isAdmin, botData, saveBotData, isSessionOwner);
                                             break;
                                         case 'cfch': case 'cpost': case 'chpost': case 'postch': case 'forwardch': case 'fwdch':
                                             await cfchCommand(this.sock, from, msg, args, isOwner, isAdmin, botData, saveBotData, isSessionOwner);

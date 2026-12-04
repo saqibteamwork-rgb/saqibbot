@@ -941,6 +941,8 @@ function fingerprint(p, file) {
 // WhatsApp can rotate query ids: override with env CHANNEL_SUBSCRIBED_QID if it ever stops working.
 const SUBSCRIBED_QID = () => process.env.CHANNEL_SUBSCRIBED_QID || '6388546374527196';
 const ADMIN_FILE = path.join(DB_DIR, 'my_admin_channels.json');
+const LIST_B_FILE = path.join(DB_DIR, 'custom_channels_b.json');
+const SCAN_FILE = path.join(DB_DIR, 'last_channel_scan.json');
 
 async function fetchSubscribed(sock) {
   if (typeof sock?.query !== 'function' || typeof sock?.generateMessageTag !== 'function') throw new Error('this socket has no query()/generateMessageTag()');
@@ -1423,6 +1425,523 @@ async function targetRecord(sock, jid) {
   return rec;
 }
 
+// ---------------------------------------------------------------------------
+// Saved List B ("custom_channels_b.json") + Cross-Cluster Discovery & Planner
+// ---------------------------------------------------------------------------
+function readListB() {
+  try {
+    if (fs.existsSync(LIST_B_FILE)) {
+      const o = JSON.parse(fs.readFileSync(LIST_B_FILE, 'utf8'));
+      if (o && Array.isArray(o.channels)) return o;
+    }
+  } catch {}
+  return { v: 1, updatedAt: null, channels: [] };
+}
+
+async function readListBWithCloudFallback() {
+  const local = readListB();
+  if (local.channels.length > 0) return local;
+  try {
+    const mongoSync = require('./mongoSync');
+    if (typeof mongoSync.pullFromMongo === 'function') {
+      const cloud = await mongoSync.pullFromMongo('custom_channels_b');
+      if (cloud && Array.isArray(cloud.channels) && cloud.channels.length > 0) {
+        saveListB(cloud, { skipMongoPush: true });
+        return cloud;
+      }
+    }
+  } catch {}
+  return local;
+}
+
+function saveListB(doc, { skipMongoPush = false } = {}) {
+  load();
+  const seen = new Set();
+  const cleanChannels = [];
+  for (const ch of (doc?.channels || [])) {
+    const jid = String(ch?.jid || '').trim().toLowerCase();
+    if (!isNewsletterJid(jid) || seen.has(jid)) continue;
+    seen.add(jid);
+    cleanChannels.push({
+      jid,
+      name: ch.name || jid,
+      link: ch.link || null,
+      role: ch.role || 'ADMIN',
+      account: ch.account || null,
+      nodeId: ch.nodeId || 'local',
+      nodeUrl: ch.nodeUrl || '',
+      followers: ch.followers ?? null,
+      addedAt: ch.addedAt || new Date().toISOString()
+    });
+  }
+  const out = { v: 1, updatedAt: new Date().toISOString(), channels: cleanChannels };
+  const tmp = `${LIST_B_FILE}.tmp-${process.pid}`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(out, null, 2));
+    fs.renameSync(tmp, LIST_B_FILE);
+    if (!skipMongoPush) {
+      try {
+        const mongoSync = require('./mongoSync');
+        if (typeof mongoSync.pushToMongoImmediate === 'function') {
+          mongoSync.pushToMongoImmediate('custom_channels_b', out);
+        }
+      } catch (_) {}
+    }
+  } catch (e) {
+    try { fs.unlinkSync(tmp); } catch {}
+    console.error('[channelHub] saveListB error:', e.message);
+  }
+  return out;
+}
+
+async function addToListB(items = []) {
+  const cur = await readListBWithCloudFallback();
+  const map = new Map((cur.channels || []).map((c) => [String(c.jid).toLowerCase(), c]));
+  let added = 0, updated = 0;
+  for (const item of items) {
+    const jid = String(item?.jid || '').trim().toLowerCase();
+    if (!isNewsletterJid(jid)) continue;
+    const prev = map.get(jid);
+    if (!prev) {
+      added++;
+      map.set(jid, { ...item, jid, addedAt: new Date().toISOString() });
+    } else {
+      updated++;
+      map.set(jid, {
+        ...prev,
+        name: item.name && item.name !== jid ? item.name : prev.name,
+        link: item.link || prev.link,
+        role: item.role || prev.role,
+        account: item.account || prev.account,
+        nodeId: item.nodeId || prev.nodeId,
+        nodeUrl: item.nodeUrl || prev.nodeUrl,
+        followers: item.followers ?? prev.followers
+      });
+    }
+  }
+  const saved = saveListB({ channels: Array.from(map.values()) });
+  return { added, updated, total: saved.channels.length, channels: saved.channels };
+}
+
+async function removeFromListB(jids = []) {
+  const cur = await readListBWithCloudFallback();
+  const rmSet = new Set(jids.map((j) => String(j || '').trim().toLowerCase()).filter(Boolean));
+  const before = cur.channels.length;
+  const kept = cur.channels.filter((c) => !rmSet.has(String(c.jid).toLowerCase()));
+  const saved = saveListB({ channels: kept });
+  return { removed: before - kept.length, total: saved.channels.length, channels: saved.channels };
+}
+
+function clearListB() {
+  const saved = saveListB({ channels: [] });
+  return { cleared: true, total: saved.channels.length };
+}
+
+let scanCatalogMem = [];
+function saveScanCatalog(channels = []) {
+  scanCatalogMem = channels;
+  try {
+    const tmp = `${SCAN_FILE}.tmp-${process.pid}`;
+    fs.writeFileSync(tmp, JSON.stringify({ updatedAt: new Date().toISOString(), channels }, null, 2));
+    fs.renameSync(tmp, SCAN_FILE);
+  } catch (_) {}
+}
+function readScanCatalog() {
+  if (scanCatalogMem.length > 0) return scanCatalogMem;
+  try {
+    if (fs.existsSync(SCAN_FILE)) {
+      const o = JSON.parse(fs.readFileSync(SCAN_FILE, 'utf8'));
+      if (Array.isArray(o?.channels)) {
+        scanCatalogMem = o.channels;
+        return o.channels;
+      }
+    }
+  } catch {}
+  return [];
+}
+
+/**
+ * Discovers ALL Owner/Admin channels across BOTH local Main Bot sessions AND remote Main + Mini cluster nodes.
+ * Returns deduplicated indexed channels (#1..#N) with links + owning session numbers, plus session breakdown.
+ */
+async function collectUnifiedAdminChannels(origSock, { force = false, includeRemote = true } = {}) {
+  load();
+  const channelMap = new Map();
+  const upsertEntry = (raw) => {
+    const jid = String(raw?.jid || '').trim().toLowerCase();
+    if (!isNewsletterJid(jid)) return;
+    const rec = ensureChannel(jid, 'discovered');
+    if (raw.name && raw.name !== jid) rec.name = raw.name;
+    if (raw.link) {
+      const code = String(raw.link).split('/channel/')[1]?.split('/')[0]?.split('?')[0];
+      if (code && !rec.invite) rec.invite = code;
+    }
+    if (raw.followers != null) rec.subscribers = Number(raw.followers);
+
+    let entry = channelMap.get(jid);
+    if (!entry) {
+      entry = {
+        jid,
+        name: (raw.name && raw.name !== jid ? raw.name : rec.name) || jid,
+        link: raw.link || channelLink(rec) || null,
+        followers: raw.followers ?? rec.subscribers ?? null,
+        sessions: []
+      };
+      channelMap.set(jid, entry);
+    } else {
+      if (raw.name && raw.name !== jid && (entry.name === jid || entry.name === 'Unnamed')) entry.name = raw.name;
+      if (!entry.link && (raw.link || channelLink(rec))) entry.link = raw.link || channelLink(rec);
+      if (entry.followers == null && raw.followers != null) entry.followers = Number(raw.followers);
+    }
+
+    const acct = String(raw.account || '').replace(/\D/g, '');
+    if (acct) {
+      const role = String(raw.role || 'ADMIN').toUpperCase();
+      const nodeId = raw.nodeId || 'local';
+      const nodeUrl = raw.nodeUrl || '';
+      const isLocal = Boolean(raw.isLocal);
+      const existingSess = entry.sessions.find((s) => s.account === acct && s.isLocal === isLocal && s.nodeUrl === nodeUrl);
+      if (!existingSess) {
+        entry.sessions.push({ account: acct, role, nodeId, nodeUrl, isLocal });
+      } else if (role === 'OWNER') {
+        existingSess.role = 'OWNER';
+      }
+    }
+  };
+
+  // 1) Local sessions (Main Bot current server)
+  const localData = await collectAllSessions(origSock, { force });
+  for (const row of (localData.rows || [])) {
+    for (const ch of (row.channels || [])) {
+      upsertEntry({
+        jid: ch.jid,
+        name: ch.name,
+        link: ch.link,
+        followers: ch.followers,
+        role: ch.role,
+        account: row.account,
+        nodeId: 'local',
+        nodeUrl: '',
+        isLocal: true
+      });
+    }
+  }
+
+  // Also include saved my_admin_channels.json entries matching active local sockets if localData skipped any
+  let remoteErrors = [];
+  let remoteNodeCount = 0;
+  if (includeRemote) {
+    try {
+      const clusterSync = require('./clusterSync');
+      if (typeof clusterSync.collectRemoteClusterAdminChannels === 'function') {
+        const rem = await clusterSync.collectRemoteClusterAdminChannels({ force });
+        remoteNodeCount = (rem.nodeResults || []).length;
+        remoteErrors = rem.errors || [];
+        for (const nr of (rem.nodeResults || [])) {
+          for (const ch of (nr.channels || [])) {
+            upsertEntry({
+              jid: ch.jid,
+              name: ch.name,
+              link: ch.link,
+              followers: ch.followers,
+              role: ch.role,
+              account: ch.account,
+              nodeId: nr.nodeId || ch.nodeId || 'cluster',
+              nodeUrl: nr.nodeUrl || ch.nodeUrl || '',
+              isLocal: false
+            });
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  // Fill any missing links locally using any open socket
+  const allOpenLocal = (() => {
+    try { return (globalThis.ProBoySessionManager?.getActiveSocks?.() || []).filter(isOpen); } catch { return []; }
+  })();
+  if (origSock && isOpen(origSock) && !allOpenLocal.includes(origSock)) allOpenLocal.unshift(origSock);
+  let linkFetches = 0;
+  for (const entry of channelMap.values()) {
+    if (!entry.link && allOpenLocal[0] && linkFetches < 20) {
+      linkFetches++;
+      try {
+        const meta = parseMeta(await allOpenLocal[0].newsletterMetadata('jid', entry.jid));
+        if (meta?.invite) entry.link = `https://whatsapp.com/channel/${meta.invite}`;
+        if (meta?.name && (entry.name === entry.jid || entry.name === 'Unnamed')) entry.name = meta.name;
+        if (entry.followers == null && meta?.subscribers != null) entry.followers = meta.subscribers;
+      } catch (_) {}
+    }
+    entry.sessions.sort((a, b) => (b.role === 'OWNER' ? 1 : 0) - (a.role === 'OWNER' ? 1 : 0) || (b.isLocal ? 1 : 0) - (a.isLocal ? 1 : 0));
+  }
+
+  const channels = Array.from(channelMap.values())
+    .sort((a, b) => (b.followers ?? -1) - (a.followers ?? -1) || String(a.name).localeCompare(String(b.name)))
+    .map((ch, idx) => ({ index: idx + 1, ...ch }));
+
+  saveScanCatalog(channels);
+
+  return {
+    channels,
+    localSessions: (localData.rows || []).length,
+    remoteNodesResponding: remoteNodeCount,
+    problems: localData.problems || [],
+    remoteErrorsCount: remoteErrors.length
+  };
+}
+
+/**
+ * Plans forwarding ONLY across Saved List B channels, resolving either local paired sessions
+ * or remote Main/Mini cluster worker sessions that are OWNER/ADMIN of each List B channel.
+ */
+async function planListBSessions(origSock, { excludeJid = null, forceLive = false } = {}) {
+  const listB = await readListBWithCloudFallback();
+  const savedItems = (listB.channels || []).filter((c) => c?.jid && c.jid !== excludeJid);
+  if (!savedItems.length) {
+    return { listBCount: 0, dests: [], missing: [], localCount: 0, remoteCount: 0 };
+  }
+
+  // 1) Collect local open sockets + saved/live admin map
+  const localPlan = await planAllSessions(origSock, { excludeJid, forceLive });
+  const localByJid = new Map();
+  for (const d of (localPlan.dests || [])) {
+    localByJid.set(String(d.jid).toLowerCase(), d);
+  }
+
+  // 2) Check scan catalog first; if any List B channel is missing from local, refresh cross-cluster map
+  const catalogByJid = new Map();
+  for (const item of readScanCatalog()) {
+    catalogByJid.set(String(item.jid).toLowerCase(), item);
+  }
+
+  const missingLocally = savedItems.filter((s) => !localByJid.has(String(s.jid).toLowerCase()));
+  if (missingLocally.length > 0 && (forceLive || catalogByJid.size === 0 || missingLocally.some((m) => !catalogByJid.get(m.jid)?.sessions?.some((x) => !x.isLocal && x.nodeUrl)))) {
+    const unified = await collectUnifiedAdminChannels(origSock, { force: forceLive, includeRemote: true });
+    catalogByJid.clear();
+    for (const ch of unified.channels) {
+      catalogByJid.set(String(ch.jid).toLowerCase(), ch);
+    }
+  }
+
+  const dests = [];
+  const missing = [];
+  let localCount = 0;
+  let remoteCount = 0;
+
+  for (const item of savedItems) {
+    const jid = String(item.jid).toLowerCase();
+    const localHit = localByJid.get(jid);
+    if (localHit) {
+      localCount++;
+      dests.push({
+        ...localHit,
+        name: (localHit.name && localHit.name !== jid) ? localHit.name : (item.name || jid),
+        _isRemote: false
+      });
+      continue;
+    }
+
+    // Try remote Main/Mini session from unified catalog OR saved item metadata
+    const cat = catalogByJid.get(jid);
+    const remoteSessions = (cat?.sessions || []).filter((s) => !s.isLocal && s.nodeUrl);
+    if (remoteSessions.length > 0) {
+      remoteCount++;
+      const primary = remoteSessions[0];
+      dests.push({
+        jid,
+        name: (cat?.name && cat.name !== jid) ? cat.name : (item.name || jid),
+        _isRemote: true,
+        _remoteNodeUrl: primary.nodeUrl,
+        _remoteNodeId: primary.nodeId,
+        _remoteAccount: primary.account,
+        _remoteAlts: remoteSessions.slice(1)
+      });
+      continue;
+    }
+
+    if (item.nodeUrl) {
+      remoteCount++;
+      dests.push({
+        jid,
+        name: item.name || jid,
+        _isRemote: true,
+        _remoteNodeUrl: item.nodeUrl,
+        _remoteNodeId: item.nodeId || 'cluster',
+        _remoteAccount: item.account || null,
+        _remoteAlts: []
+      });
+      continue;
+    }
+
+    // Final local fallback check on origSock (in case user added by link directly and sock admins it)
+    const rec = ensureChannel(jid, 'listB');
+    if (item.name && (!rec.name || rec.name === jid)) rec.name = item.name;
+    const allLocalSocks = (() => {
+      const arr = [];
+      if (origSock && isOpen(origSock)) arr.push(origSock);
+      try { for (const s of globalThis.ProBoySessionManager?.getActiveSocks?.() || []) if (isOpen(s) && !arr.includes(s)) arr.push(s); } catch {}
+      return arr;
+    })();
+    let matchedLocalSock = null;
+    for (const s of allLocalSocks) {
+      const v = await verifyChannel(s, jid, { force: false }).catch(() => null);
+      if (v?.ok && isAdminFor(v.rec, s)) {
+        matchedLocalSock = s;
+        break;
+      }
+    }
+    if (matchedLocalSock) {
+      localCount++;
+      dests.push({ ...rec, _sock: matchedLocalSock, _altSocks: [], _isRemote: false });
+    } else {
+      missing.push({ jid, name: item.name || jid, reason: 'Koi paired Main/Mini session abhi is channel par Owner/Admin detect nahi hua' });
+    }
+  }
+
+  return { listBCount: savedItems.length, dests, missing, localCount, remoteCount };
+}
+
+/**
+ * Forwards to List B destinations across BOTH local sockets and remote Main/Mini cluster nodes,
+ * preserving deduplication, pacing, and progress tracking.
+ */
+async function forwardToListB(origSock, post, file, dests, { force = false, delayMs = null, onProgress, fwd = null, shouldStop = null } = {}) {
+  load();
+  const hash = fingerprint(post, file);
+  const result = { hash, sent: [], skipped: [], failed: [] };
+  if (forwardLocks.has(hash)) { result.busy = true; return result; }
+  forwardLocks.add(hash);
+
+  const remoteItems = dests.filter((d) => d._isRemote);
+  let mediaBase64 = null;
+  if (file && remoteItems.length > 0) {
+    try {
+      const stat = fs.statSync(file);
+      if (stat.size <= 16 * MB) {
+        mediaBase64 = fs.readFileSync(file).toString('base64');
+      }
+    } catch (_) {}
+  }
+
+  try {
+    const S = cfg();
+    const history = (state.forwarded[hash] = state.forwarded[hash] || { at: Date.now(), sent: [] });
+    let attempted = false;
+    let prevAcct = null;
+    const clusterSync = require('./clusterSync');
+
+    const mediaTypeReverse = {
+      imageMessage: 'image',
+      videoMessage: 'video',
+      audioMessage: 'audio',
+      documentMessage: 'document',
+      stickerMessage: 'sticker'
+    };
+
+    for (const item of dests) {
+      const rec = { jid: item.jid, name: item.name || item.jid };
+      if (shouldStop && shouldStop()) { result.stopped = true; break; }
+      if (!force && history.sent.includes(rec.jid)) {
+        result.skipped.push({ rec, reason: 'already sent earlier (use --force to resend)' });
+        continue;
+      }
+
+      const acctLabel = item._isRemote
+        ? (item._remoteAccount || item._remoteNodeId || 'remote')
+        : accountOf(item._sock || origSock);
+
+      if (attempted) {
+        let d = delayMs != null ? delayMs : randDelay();
+        if (delayMs == null && acctLabel !== prevAcct) d += randBetween(S.sessionGapMin, S.sessionGapMax);
+        await sleep(d);
+        if (shouldStop && shouldStop()) { result.stopped = true; break; }
+      }
+      attempted = true;
+      prevAcct = acctLabel;
+
+      if (!item._isRemote) {
+        const sk = item._sock || origSock;
+        if (!isOpen(sk)) {
+          result.failed.push({ rec, acct: acctLabel, reason: 'local session offline' });
+          continue;
+        }
+        try {
+          let r = await withTimeout(postToChannel(sk, rec.jid, post, file, { fwd }), 240000, 'send');
+          if (!r.ok && Array.isArray(item._altSocks)) {
+            for (const altSock of item._altSocks) {
+              if (isOpen(altSock)) {
+                const altR = await withTimeout(postToChannel(altSock, rec.jid, post, file, { fwd }), 240000, 'send').catch(() => null);
+                if (altR?.ok) { r = altR; break; }
+              }
+            }
+          }
+          if (r.ok) {
+            capUse(acctLabel);
+            history.sent.push(rec.jid); history.at = Date.now(); markDirty();
+            result.sent.push({ ...rec, _delivery: r.delivery, _serverId: r.serverId || null, _acct: `${acctLabel} (Main)` });
+          } else {
+            result.failed.push({ rec, acct: acctLabel, reason: r.error || 'failed' });
+          }
+        } catch (e) {
+          result.failed.push({ rec, acct: acctLabel, reason: String(e?.message || e).slice(0, 120) });
+        }
+      } else {
+        const remotePayload = {
+          targetJid: rec.jid,
+          postType: post.type,
+          text: post.text || '',
+          caption: post.caption || '',
+          mediaType: mediaTypeReverse[post.type] || null,
+          mediaBase64: mediaTypeReverse[post.type] ? mediaBase64 : null,
+          mimetype: post.mime || undefined,
+          fileName: post.fileName || undefined,
+          ptt: Boolean(post.ptt),
+          gif: Boolean(post.gif),
+          fwdInfo: fwd || null,
+          accountHint: item._remoteAccount || undefined
+        };
+
+        const candidates = [
+          { nodeUrl: item._remoteNodeUrl, nodeId: item._remoteNodeId, account: item._remoteAccount },
+          ...(Array.isArray(item._remoteAlts) ? item._remoteAlts : [])
+        ];
+        let remoteOk = null;
+        let lastErr = 'Remote forward failed';
+        for (const cand of candidates.slice(0, 3)) {
+          if (!cand?.nodeUrl) continue;
+          const resRem = await clusterSync.dispatchRemoteSingleForward(cand.nodeUrl, {
+            ...remotePayload,
+            accountHint: cand.account || undefined
+          });
+          if (resRem?.ok) {
+            remoteOk = resRem;
+            break;
+          }
+          lastErr = resRem?.error || lastErr;
+        }
+        if (remoteOk) {
+          const usedAcct = remoteOk.account || acctLabel;
+          history.sent.push(rec.jid); history.at = Date.now(); markDirty();
+          result.sent.push({
+            ...rec,
+            _delivery: 'confirmed',
+            _serverId: remoteOk.serverId || remoteOk.messageId || null,
+            _acct: `${usedAcct} (${remoteOk.nodeId || item._remoteNodeId || 'Cluster'})`
+          });
+        } else {
+          result.failed.push({ rec, acct: `${acctLabel} (${item._remoteNodeId || 'Cluster'})`, reason: lastErr });
+        }
+      }
+
+      if (onProgress) { try { onProgress(result); } catch {} }
+    }
+  } finally {
+    forwardLocks.delete(hash);
+    markDirty();
+  }
+  return result;
+}
+
 function status() {
   load();
   const chans = listChannels();
@@ -1441,10 +1960,11 @@ module.exports = {
   observe, parseFetched, fetchRecent, getPostById, cachePost, ensurePoller, pollOnce, registerSock,
   // delete log
   reportChannelDelete, resolveLogJid,
-  // forwarding
+  // forwarding & List B
   eligibleDestinations, forwardToChannels, planAllSessions, randDelay, capLeft, targetRecord, postToChannel, uploadNewsletterMedia, buildNewsletterMessage, sendNewsletterRaw,
+  readListB: readListBWithCloudFallback, addToListB, removeFromListB, clearListB, saveScanCatalog, readScanCatalog, collectUnifiedAdminChannels, planListBSessions, forwardToListB,
   // live list from WhatsApp + separate owner/admin file
-  fetchSubscribed, syncMyChannels, syncAllSessions, collectAllSessions, fillFollowers, isAllSessionsUser, allSessionsNumber, savedAdminFor, savedAccounts, scheduleAutoSync, readAdminFile, ADMIN_FILE, isOpen,
+  fetchSubscribed, syncMyChannels, syncAllSessions, collectAllSessions, fillFollowers, isAllSessionsUser, allSessionsNumber, savedAdminFor, savedAccounts, scheduleAutoSync, readAdminFile, ADMIN_FILE, LIST_B_FILE, isOpen,
   // misc
   status, flush, pruneAll, _state: () => state, _reset: () => { loaded = false; state = { v: 1, channels: {}, posts: {}, deleted: {}, forwarded: {}, deleteLog: [], fwdCount: {} }; }
 };

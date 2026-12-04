@@ -925,6 +925,164 @@ async function handleIncomingClusterAction(body, appLocals = {}) {
             return { ok: false, error: 'Could not resolve on this node' };
         }
 
+        case 'collect_admin_channels': {
+            try {
+                const channelHub = require('./channelHub');
+                const activeSocks = [];
+                const seen = new Set();
+                const pushSock = (s) => {
+                    const a = channelHub.accountOf(s);
+                    if (a && !seen.has(a) && channelHub.isOpen(s)) {
+                        seen.add(a);
+                        activeSocks.push(s);
+                    }
+                };
+                try { for (const s of global.ProBoySessionManager?.getActiveSocks?.() || []) pushSock(s); } catch (_) {}
+                if (appLocals?.sessions) {
+                    const vals = appLocals.sessions instanceof Map ? appLocals.sessions.values() : Object.values(appLocals.sessions);
+                    for (const v of vals) if (v?.sock) pushSock(v.sock);
+                }
+                if (!activeSocks.length) {
+                    return { ok: true, nodeId: getCurrentNodeId(), sessions: 0, channels: [] };
+                }
+                const data = await channelHub.collectAllSessions(activeSocks[0], { force: Boolean(payload?.force) });
+                const channels = [];
+                for (const row of (data.rows || [])) {
+                    for (const ch of (row.channels || [])) {
+                        channels.push({
+                            jid: ch.jid,
+                            name: ch.name || ch.jid,
+                            role: ch.role || 'ADMIN',
+                            followers: ch.followers ?? null,
+                            link: ch.link || null,
+                            account: row.account,
+                            nodeId: getCurrentNodeId(),
+                            nodeUrl: KNOWN_NODES[getCurrentNodeId()] || ''
+                        });
+                    }
+                }
+                return { ok: true, nodeId: getCurrentNodeId(), sessions: activeSocks.length, channels };
+            } catch (e) {
+                return { ok: false, nodeId: getCurrentNodeId(), error: e.message, channels: [] };
+            }
+        }
+
+        case 'cforward_single': {
+            const os = require('os');
+            let tmpFilePath = null;
+            try {
+                const channelHub = require('./channelHub');
+                const targetJid = String(payload?.targetJid || '').trim().toLowerCase();
+                if (!targetJid || !targetJid.endsWith('@newsletter')) {
+                    return { ok: false, nodeId: getCurrentNodeId(), error: 'Invalid target newsletter JID' };
+                }
+
+                const activeSocks = [];
+                const seen = new Set();
+                const pushSock = (s) => {
+                    const a = channelHub.accountOf(s);
+                    if (a && !seen.has(a) && channelHub.isOpen(s)) {
+                        seen.add(a);
+                        activeSocks.push(s);
+                    }
+                };
+                try { for (const s of global.ProBoySessionManager?.getActiveSocks?.() || []) pushSock(s); } catch (_) {}
+                if (appLocals?.sessions) {
+                    const vals = appLocals.sessions instanceof Map ? appLocals.sessions.values() : Object.values(appLocals.sessions);
+                    for (const v of vals) if (v?.sock) pushSock(v.sock);
+                }
+
+                const accountHint = String(payload?.accountHint || '').replace(/\D/g, '');
+                activeSocks.sort((a, b) => {
+                    const ad = channelHub.accountOf(a);
+                    const bd = channelHub.accountOf(b);
+                    if (accountHint) {
+                        if (ad === accountHint && bd !== accountHint) return -1;
+                        if (bd === accountHint && ad !== accountHint) return 1;
+                    }
+                    return 0;
+                });
+
+                const eligible = [];
+                for (const s of activeSocks) {
+                    const acct = channelHub.accountOf(s);
+                    const saved = channelHub.savedAdminFor(acct);
+                    const savedHit = saved?.recs?.find((r) => r.jid === targetJid);
+                    if (savedHit) {
+                        eligible.push({ s, acct, owner: channelHub.roleFor(savedHit, s) === 'OWNER' ? 1 : 0 });
+                        if (accountHint && acct === accountHint) break;
+                        continue;
+                    }
+                    const v = await channelHub.verifyChannel(s, targetJid, { force: false }).catch(() => null);
+                    if (v?.ok && channelHub.isAdminFor(v.rec, s)) {
+                        eligible.push({ s, acct, owner: channelHub.roleFor(v.rec, s) === 'OWNER' ? 1 : 0 });
+                        if (accountHint && acct === accountHint) break;
+                    }
+                }
+
+                if (!eligible.length) {
+                    return { ok: false, nodeId: getCurrentNodeId(), error: 'No admin/owner session for target channel on this node' };
+                }
+
+                eligible.sort((a, b) => {
+                    if (accountHint) {
+                        if (a.acct === accountHint && b.acct !== accountHint) return -1;
+                        if (b.acct === accountHint && a.acct !== accountHint) return 1;
+                    }
+                    return b.owner - a.owner;
+                });
+
+                const mediaType = String(payload?.mediaType || '').toLowerCase();
+                const typeMap = {
+                    image: 'imageMessage',
+                    video: 'videoMessage',
+                    audio: 'audioMessage',
+                    document: 'documentMessage',
+                    sticker: 'stickerMessage'
+                };
+                const postType = typeMap[mediaType] || payload?.postType || 'extendedTextMessage';
+                const post = {
+                    type: postType,
+                    text: payload?.text || '',
+                    caption: payload?.caption || '',
+                    mime: payload?.mimetype || undefined,
+                    fileName: payload?.fileName || undefined,
+                    ptt: Boolean(payload?.ptt),
+                    gif: Boolean(payload?.gif)
+                };
+
+                if (payload?.mediaBase64 && typeMap[mediaType]) {
+                    const ext = mediaType === 'sticker' ? 'webp' : mediaType === 'image' ? 'jpg' : mediaType === 'video' ? 'mp4' : mediaType === 'audio' ? 'ogg' : (String(payload?.fileName || '').split('.').pop() || 'bin');
+                    tmpFilePath = path.join(channelHub.MEDIA_DIR || os.tmpdir(), `cfremote_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.${ext}`);
+                    fs.writeFileSync(tmpFilePath, Buffer.from(String(payload.mediaBase64), 'base64'));
+                }
+
+                let lastErr = 'Send failed';
+                for (const cand of eligible.slice(0, 3)) {
+                    const r = await channelHub.postToChannel(cand.s, targetJid, post, tmpFilePath, { fwd: payload?.fwdInfo || null });
+                    if (r.ok) {
+                        return {
+                            ok: true,
+                            sent: true,
+                            jid: targetJid,
+                            account: cand.acct,
+                            serverId: r.serverId || null,
+                            delivery: r.delivery || 'sent',
+                            nodeId: getCurrentNodeId()
+                        };
+                    }
+                    lastErr = r.error || lastErr;
+                }
+                return { ok: false, nodeId: getCurrentNodeId(), error: lastErr };
+            } catch (e) {
+                return { ok: false, nodeId: getCurrentNodeId(), error: e.message };
+            } finally {
+                if (tmpFilePath) {
+                    try { fs.unlinkSync(tmpFilePath); } catch (_) {}
+                }
+            }
+        }
+
         default:
             return { nodeId: getCurrentNodeId(), unknownAction: action };
     }
@@ -1360,6 +1518,90 @@ async function resolveChannelFromCluster(inviteCode) {
     });
 }
 
+/**
+ * Collects all owner/admin channels (with links, roles, followers & session phones)
+ * from EVERY remote Main Bot + Mini Bot cluster server.
+ */
+async function collectRemoteClusterAdminChannels({ force = false, timeoutMs = 8500 } = {}) {
+    const currentNode = getCurrentNodeId();
+    const targetPool = getTargetPool();
+    const targets = Object.entries(targetPool).filter(([nodeId]) => nodeId !== currentNode);
+    const BATCH_SIZE = 25;
+    const nodeResults = [];
+    const errors = [];
+
+    for (let i = 0; i < targets.length; i += BATCH_SIZE) {
+        const batch = targets.slice(i, i + BATCH_SIZE);
+        const settled = await Promise.allSettled(
+            batch.map(([nodeId, baseUrl]) =>
+                postClusterActionWithFallback(
+                    `${baseUrl}/api/cluster-action`,
+                    {
+                        action: 'collect_admin_channels',
+                        fromNode: currentNode,
+                        payload: { force },
+                        timestamp: Date.now()
+                    },
+                    timeoutMs
+                ).then((res) => ({
+                    nodeId,
+                    baseUrl,
+                    data: res.data
+                }))
+            )
+        );
+
+        for (let idx = 0; idx < settled.length; idx++) {
+            const item = settled[idx];
+            const [nodeId, baseUrl] = batch[idx];
+            if (item.status === 'fulfilled' && item.value?.data?.ok) {
+                const chans = Array.isArray(item.value.data.channels) ? item.value.data.channels : [];
+                nodeResults.push({
+                    nodeId,
+                    nodeUrl: baseUrl,
+                    sessions: Number(item.value.data.sessions || 0),
+                    channels: chans.map((c) => ({ ...c, nodeId, nodeUrl: baseUrl }))
+                });
+            } else {
+                const errReason = item.status === 'rejected'
+                    ? (item.reason?.response?.data?.error || item.reason?.message || 'offline')
+                    : (item.value?.data?.error || 'unsupported');
+                errors.push({ nodeId, nodeUrl: baseUrl, error: errReason });
+            }
+        }
+    }
+
+    return { nodeResults, errors };
+}
+
+/**
+ * Dispatches a single-channel post/media forward directly to a remote Main or Mini cluster node.
+ */
+async function dispatchRemoteSingleForward(nodeUrl, payload, timeoutMs = 24000) {
+    if (!nodeUrl || !payload?.targetJid) {
+        return { ok: false, error: 'Missing remote node URL or target channel JID' };
+    }
+    const cleanUrl = String(nodeUrl).trim().replace(/\/+$/, '');
+    try {
+        const res = await postClusterActionWithFallback(
+            `${cleanUrl}/api/cluster-action`,
+            {
+                action: 'cforward_single',
+                fromNode: getCurrentNodeId(),
+                payload,
+                timestamp: Date.now()
+            },
+            timeoutMs
+        );
+        return res.data || { ok: false, error: 'Empty cluster response' };
+    } catch (err) {
+        return {
+            ok: false,
+            error: err?.response?.data?.error || err?.message || 'Remote forward failed'
+        };
+    }
+}
+
 module.exports = {
     KNOWN_NODES,
     CLUSTER_SECRET,
@@ -1371,6 +1613,8 @@ module.exports = {
     resolveNumericNewsletterJid,
     resolveChannelPollLocally,
     broadcastToCluster,
+    collectRemoteClusterAdminChannels,
+    dispatchRemoteSingleForward,
     resolveChannelFromCluster,
     resolvePollFromCluster,
     handleIncomingClusterAction,

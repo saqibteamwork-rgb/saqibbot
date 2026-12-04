@@ -102,24 +102,26 @@ module.exports = {
       if (allSessions) {
         if (!hub.isAllSessionsUser(extra)) return reply('⛔ *Restricted*\nThe all-sessions view (-a -s) can only be used by the main owner number.');
         await react('⏳');
-        await reply('🔄 Collecting channels + followers from every connected session (one by one, please wait)...');
+        await reply('🔄 Collecting channels + links + followers from Main & Mini connected sessions (please wait)...');
         const force = args.some((a) => ['sync', 'refresh'].includes(String(a).toLowerCase()));
-        const showLinks = args.some((a) => String(a).toLowerCase() === 'links');
-        const data = await hub.collectAllSessions(sock, { force });
-        if (!data.rows.length) { await react('❌'); return reply(`❌ No session could be read.${data.problems.length ? '\n' + data.problems.slice(0, 8).map((p) => `• +${p.account}: ${p.error}`).join('\n') : ''}`); }
+        const showLinks = !low.includes('nolinks');
+        const scan = await hub.collectUnifiedAdminChannels(sock, { force, includeRemote: true });
+        if (!scan.channels.length) { await react('❌'); return reply(`❌ No owner/admin channel detected (${scan.localSessions} local sessions, ${scan.remoteNodesResponding} cluster nodes).`); }
         const n = (v) => (v == null ? '?' : Number(v).toLocaleString('en-US'));
-        const lines = [`*📡 ALL SESSIONS — owner/admin channels*`, `Sessions: ${data.rows.length} • Channels (unique): ${data.unique} • 👥 Total followers: ${n(data.totalFollowers)}${data.noCount ? ` (+${data.noCount} channel(s) without a count)` : ''}`, `💾 Saved: database/my_admin_channels.json`, ''];
-        for (const r of data.rows) {
-          lines.push(`📱 *+${r.account}* — follows ${r.followed} • 👑 ${r.owners} owner • 🛡️ ${r.admins} admin`);
-          if (!r.channels.length) lines.push('   (no owner/admin channel)');
-          r.channels.forEach((c, i) => {
-            lines.push(`${i + 1}. ${c.role === 'OWNER' ? '👑' : '🛡️'} *${c.name || 'Unnamed'}* — 👥 ${n(c.followers)}`);
-            lines.push(`   🆔 \`${c.jid}\``);
-            if (showLinks && c.link) lines.push(`   🔗 ${c.link}`);
-          });
+        const lines = [
+          `*📡 ALL SESSIONS (Main + Mini) — owner/admin channels*`,
+          `Channels (unique): ${scan.channels.length} • Local sessions: ${scan.localSessions} • Cluster nodes: ${scan.remoteNodesResponding}`,
+          ''
+        ];
+        for (const c of scan.channels) {
+          const ownersStr = (c.sessions || []).map((s) => `${s.role === 'OWNER' ? '👑' : '🛡️'} +${s.account} (${s.isLocal ? 'Main' : s.nodeId})`).join(' | ');
+          lines.push(`*#${c.index}. ${c.name || 'Unnamed'}* — 👥 ${n(c.followers)}`);
+          lines.push(`   🆔 \`${c.jid}\``);
+          if (showLinks) lines.push(`   🔗 ${c.link || '(no invite link available)'}`);
+          if (ownersStr) lines.push(`   📱 ${ownersStr}`);
           lines.push('');
         }
-        if (data.problems.length) lines.push(`⚠️ *Not read (${data.problems.length}):*`, ...data.problems.slice(0, 10).map((p) => `• +${p.account}: ${p.error}`));
+        lines.push(`💡 *Save to List B:* \`${config.prefix}cbadd 1 3 5\` (ya \`${config.prefix}cbadd tech\`)`);
         for (const p of chunkText(lines)) await reply(p);
         await react('✅');
         return;
