@@ -355,7 +355,7 @@ async function broadcastToCluster(action, payload = {}) {
     const targets = Object.entries(targetPool).filter(([nodeId]) => nodeId !== currentNode);
     const isGroupBulk = (action === 'gcjoin' || action === 'gcleave');
     const timeoutMs = isGroupBulk ? 25000 : 12000;
-    const BATCH_SIZE = isGroupBulk ? 15 : 50;
+    const BATCH_SIZE = isGroupBulk ? 10 : 50;
     const flatResults = [];
 
     for (let i = 0; i < targets.length; i += BATCH_SIZE) {
@@ -368,7 +368,7 @@ async function broadcastToCluster(action, payload = {}) {
                         action,
                         fromNode: currentNode,
                         payload: isGroupBulk
-                            ? { ...payload, staggerMs: idxInBatch * 350 }
+                            ? { ...payload, staggerMs: idxInBatch * 650 + Math.floor(Math.random() * 800) }
                             : payload,
                         timestamp: Date.now()
                     },
@@ -388,7 +388,7 @@ async function broadcastToCluster(action, payload = {}) {
             flatResults.push(r.value || { ok: false, error: 'Unknown' });
         }
         if (isGroupBulk && i + BATCH_SIZE < targets.length) {
-            await new Promise((r) => setTimeout(r, 900));
+            await new Promise((r) => setTimeout(r, 2000));
         }
     }
 

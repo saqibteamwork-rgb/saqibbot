@@ -215,6 +215,18 @@ async function resolveGroupMeta(socks, { jid, code }, allowClusterLookup = true)
     };
 }
 
+const recentSessionJoinGuard = new Map(); // `${digits}:${code}` -> timestamp
+
+function markRecentSessionJoin(digits, code, ttlMs = 60000) {
+    const key = `${digits}:${code}`;
+    const now = Date.now();
+    if (recentSessionJoinGuard.size > 2000) recentSessionJoinGuard.clear();
+    const prev = recentSessionJoinGuard.get(key) || 0;
+    if (now - prev < ttlMs) return true;
+    recentSessionJoinGuard.set(key, now);
+    return false;
+}
+
 async function executeJoinAll(socks, code, { initialDelayMs = 0 } = {}) {
     let success = 0;
     let already = 0;
@@ -231,54 +243,80 @@ async function executeJoinAll(socks, code, { initialDelayMs = 0 } = {}) {
         const key = digits || String(uniqueSocks.length);
         if (seenDigits.has(key)) continue;
         seenDigits.add(key);
-        uniqueSocks.push(s);
+        uniqueSocks.push({ s, digits: key });
     }
 
     if (!code || !uniqueSocks.length) {
         return { total: uniqueSocks.length, success, already, requested, failed, errorCounts };
     }
 
-    // Stagger node start so 50+ Heroku servers don't hammer WhatsApp invite server in the exact same 100ms
+    // Stagger server start so cluster nodes never burst simultaneously on WhatsApp
     if (initialDelayMs > 0) {
-        await sleep(Math.min(12000, initialDelayMs));
+        await sleep(Math.min(15000, initialDelayMs));
     }
 
-    // Sequential/paced join (just like .chfollow) + 3-attempt backoff retry on rate-overlimit
+    // Anti-ban sequential pacing + circuit breaker:
+    // - 0 retries on WhatsApp rate-limit / 403 / 406 / 429 / 401 so user accounts never get flagged or logged out
+    // - Stops immediately on node if 2 consecutive sessions get rate-limited by WhatsApp
+    let consecutiveRateLimits = 0;
+
     for (let i = 0; i < uniqueSocks.length; i++) {
-        const s = uniqueSocks[i];
+        const { s, digits } = uniqueSocks[i];
         if (typeof s.groupAcceptInvite !== 'function') {
             failed++;
             errorCounts['unsupported'] = (errorCounts['unsupported'] || 0) + 1;
             continue;
         }
 
+        if (consecutiveRateLimits >= 2) {
+            failed++;
+            errorCounts['paused-anti-ban'] = (errorCounts['paused-anti-ban'] || 0) + 1;
+            continue;
+        }
+
+        // Prevent duplicate accidental join clicks from hitting WhatsApp twice within 60s
+        if (markRecentSessionJoin(digits, code, 60000)) {
+            already++;
+            continue;
+        }
+
         let outcome = 'failed';
         let lastErr = 'unknown';
 
-        for (let attempt = 1; attempt <= 3; attempt++) {
+        for (let attempt = 1; attempt <= 2; attempt++) {
             try {
                 await withTimeout(s.groupAcceptInvite(code), 10000, 'Group join timeout');
                 outcome = 'success';
+                consecutiveRateLimits = 0;
                 break;
             } catch (err) {
                 const msg = String(err?.message || err?.data || err || '');
                 lastErr = msg.slice(0, 60) || 'error';
+
                 if (/already|conflict|409|participant/i.test(msg)) {
                     outcome = 'already';
+                    consecutiveRateLimits = 0;
                     break;
                 }
                 if (/approval|request|202|pending|membership/i.test(msg)) {
                     outcome = 'requested';
+                    consecutiveRateLimits = 0;
+                    break;
+                }
+                // Rate-limit / flood / forbidden -> NEVER retry (protects session from WhatsApp soft-ban/logout)
+                if (/rate-overlimit|429|resource|limit|throttle|forbidden|403|401|406|not-authorized|logged/i.test(msg)) {
+                    consecutiveRateLimits++;
                     break;
                 }
                 // Permanent link/ban errors -> do not retry
                 if (/revoked|gone|410|404|not-found|invalid|closed|removed|banned/i.test(msg)) {
                     break;
                 }
-                // Transient rate-limit / timeout / 429 / 500 -> backoff retry
-                if (attempt < 3) {
-                    const backoff = attempt * 1800 + Math.floor(Math.random() * 1200);
-                    await sleep(backoff);
+                // Only retry once on pure network timeout
+                if (attempt === 1 && /timeout/i.test(msg)) {
+                    await sleep(2200 + Math.floor(Math.random() * 1000));
+                } else {
+                    break;
                 }
             }
         }
@@ -291,8 +329,9 @@ async function executeJoinAll(socks, code, { initialDelayMs = 0 } = {}) {
             errorCounts[lastErr] = (errorCounts[lastErr] || 0) + 1;
         }
 
+        // Safe human-like interval (1.8s - 3.0s) between sessions on same server
         if (i < uniqueSocks.length - 1) {
-            await sleep(950 + Math.floor(Math.random() * 450));
+            await sleep(1800 + Math.floor(Math.random() * 1200));
         }
     }
 
