@@ -183,6 +183,17 @@ async function syncOnConnection(sock, userId, botData, saveBotDataFn) {
             saved.isPublic = typeof botData?.globalSettings?.isPublic === 'boolean' ? botData.globalSettings.isPublic : true;
         }
 
+        // Preserve any active referral attribution before overwriting statusSettings with profile
+        const preservedPendingRef =
+            botData?.statusSettings?.[canonical]?.pendingReferral ||
+            botData?.statusSettings?.[localPak]?.pendingReferral ||
+            (last10.length === 10 ? botData?.statusSettings?.[last10]?.pendingReferral : null) ||
+            (userId ? botData?.statusSettings?.[userId]?.pendingReferral : null) ||
+            saved.pendingReferral;
+        if (preservedPendingRef) {
+            saved.pendingReferral = preservedPendingRef;
+        }
+
         // Store into persistent user_profiles
         profiles[canonical] = saved;
         saveProfiles(profiles);

@@ -953,12 +953,18 @@ app.get(['/api/pair', '/code'], async (req, res) => {
             saveBotData();
         }
         const rawRefCode = String(req.query.refq || req.query.ref || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+        const session = sessions[number];
         if (rawRefCode && rawRefCode.length >= 3 && rawRefCode.length <= 24) {
+            const canonRefNum = normalizeSessionPhoneDigits(number);
+            if (canonRefNum) pendingReferralByPhone.set(canonRefNum, rawRefCode);
+            session.pendingReferral = rawRefCode;
             botData.statusSettings[number].pendingReferral = rawRefCode;
+            if (canonRefNum && canonRefNum !== number) {
+                if (!botData.statusSettings[canonRefNum]) botData.statusSettings[canonRefNum] = { ...botData.statusSettings[number] };
+                botData.statusSettings[canonRefNum].pendingReferral = rawRefCode;
+            }
             saveBotData();
         }
-
-        const session = sessions[number];
 
         if (session.sock) {
             try { session.sock.end(); } catch (e) {}
@@ -1001,11 +1007,13 @@ app.get(['/api/pair', '/code'], async (req, res) => {
 
 app.get('/api/pair/status', (req, res) => {
     const rawNumber = (req.query.number || '').toString().trim();
-    const number = rawNumber.replace(/[^0-9]/g, '');
-    const session = sessions[number];
+    const number = normalizeSessionPhoneDigits(rawNumber) || rawNumber.replace(/[^0-9]/g, '');
+    const session = findSessionByNumber(number);
+    const connected = Boolean(session?.isConnected);
     return res.json({
         success: true,
-        connected: session ? session.isConnected : false,
+        connected,
+        isConnected: connected,
         number
     });
 });
@@ -1402,6 +1410,121 @@ app.get(['/api/contact', '/api/public/contact'], async (req, res) => {
 // ═══════════════════════════════════════
 const qrcode = require('qrcode');
 const qrSessions = {}; // { sessionId: { sock, qrDataUrl, connected, userId } }
+const pendingReferralByPhone = new Map(); // canonicalDigits -> refCode
+
+function normalizeSessionPhoneDigits(raw) {
+    let digits = String(raw || '').split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
+    if (!digits) return '';
+    if (digits.startsWith('00')) digits = digits.slice(2);
+    if (digits.startsWith('03') && digits.length === 11) digits = '92' + digits.slice(1);
+    else if (digits.startsWith('3') && digits.length === 10) digits = '92' + digits;
+    return digits;
+}
+
+function findSessionByNumber(rawNum) {
+    const digits = String(rawNum || '').replace(/[^0-9]/g, '');
+    const canon = normalizeSessionPhoneDigits(rawNum);
+    if (!digits && !canon) return null;
+
+    if (canon && sessions[canon]) return sessions[canon];
+    if (digits && sessions[digits]) return sessions[digits];
+    if (canon && canon.startsWith('923')) {
+        const localPak = '0' + canon.slice(2);
+        if (sessions[localPak]) return sessions[localPak];
+    }
+
+    for (const s of Object.values(sessions)) {
+        if (!s) continue;
+        const sockNum = normalizeSessionPhoneDigits(s.sock?.user?.id || '');
+        const uidNum = normalizeSessionPhoneDigits(s.userId || '');
+        if ((canon && (sockNum === canon || uidNum === canon)) || (digits && (sockNum === digits || uidNum === digits))) {
+            return s;
+        }
+    }
+    for (const q of Object.values(qrSessions)) {
+        if (!q || !q.connected) continue;
+        const qNum = normalizeSessionPhoneDigits(q.userId || q.sock?.user?.id || '');
+        if (qNum && (qNum === canon || qNum === digits)) {
+            return { isConnected: true, sock: q.sock, userId: q.userId };
+        }
+    }
+    return null;
+}
+
+function syncSessionGiveawayAndPortalStatus({ phone, refCode = null, status = 'connected', session = null }) {
+    try {
+        const canonicalNum = normalizeSessionPhoneDigits(phone);
+        if (!canonicalNum || canonicalNum.length < 10) return;
+
+        const uidRaw = String(session?.userId || '').replace(/[^0-9]/g, '');
+        const localPak = canonicalNum.startsWith('923') ? ('0' + canonicalNum.slice(2)) : '';
+        const effectiveRef =
+            refCode ||
+            session?.pendingReferral ||
+            pendingReferralByPhone.get(canonicalNum) ||
+            (uidRaw ? pendingReferralByPhone.get(normalizeSessionPhoneDigits(uidRaw)) : null) ||
+            botData?.statusSettings?.[canonicalNum]?.pendingReferral ||
+            (localPak ? botData?.statusSettings?.[localPak]?.pendingReferral : null) ||
+            (session?.userId ? botData?.statusSettings?.[session.userId]?.pendingReferral : null) ||
+            null;
+
+        const portalUrl = (process.env.PORTAL_URL || process.env.NEXT_PUBLIC_PORTAL_URL || 'https://sigmamini.vercel.app').trim().replace(/\/+$/, '');
+        const giveawayUrl = (process.env.GIVEAWAY_WEBHOOK_URL || 'https://www.mrsaqib.me/api/internal/giveaway-verified').trim().replace(/\/+$/, '');
+        const clusterSync = require('./utils/clusterSync');
+        const nodeId = mongoSync.getNodeId();
+
+        if (/^https?:\/\//i.test(giveawayUrl)) {
+            axios.post(giveawayUrl, {
+                secret: clusterSync.CLUSTER_SECRET,
+                phone: canonicalNum,
+                refCode: effectiveRef || null,
+                source: 'main',
+                status,
+                workerNodeId: nodeId
+            }, {
+                timeout: 6000,
+                headers: { 'Content-Type': 'application/json', 'x-cluster-secret': clusterSync.CLUSTER_SECRET }
+            }).then((r) => {
+                if (status === 'connected' && r?.data?.verified) {
+                    pendingReferralByPhone.delete(canonicalNum);
+                    if (session) session.pendingReferral = null;
+                }
+            }).catch(() => {});
+        }
+
+        if (status === 'connected' && portalUrl && effectiveRef) {
+            axios.post(`${portalUrl}/api/internal/referral-verified`, {
+                secret: clusterSync.CLUSTER_SECRET,
+                phone: canonicalNum,
+                refCode: effectiveRef,
+                source: 'main',
+                workerNodeId: nodeId
+            }, {
+                timeout: 6000,
+                headers: { 'Content-Type': 'application/json', 'x-cluster-secret': clusterSync.CLUSTER_SECRET }
+            }).then((r) => {
+                if (r?.data?.success) {
+                    pendingReferralByPhone.delete(canonicalNum);
+                    if (session) session.pendingReferral = null;
+                    if (botData?.statusSettings?.[canonicalNum]) {
+                        delete botData.statusSettings[canonicalNum].pendingReferral;
+                        saveBotData();
+                    }
+                }
+            }).catch(() => {});
+        } else if (status !== 'connected' && portalUrl) {
+            axios.post(`${portalUrl}/api/internal/session-status`, {
+                secret: clusterSync.CLUSTER_SECRET,
+                phone: canonicalNum,
+                status,
+                workerNodeId: nodeId
+            }, {
+                timeout: 5000,
+                headers: { 'Content-Type': 'application/json', 'x-cluster-secret': clusterSync.CLUSTER_SECRET }
+            }).catch(() => {});
+        }
+    } catch (_) {}
+}
 
 const AUTH_DIR = './auth_info';
 const DATA_FILE = './data/bot_data.json';
@@ -4382,6 +4505,15 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                     this.sendLog(`⚠️ Connection closed (code ${statusCode || 'unknown'}${rawReason ? `, reason: ${rawReason}` : ''}).`, 'warning');
                     this.sendConnectionStatus();
 
+                    // Notify Giveaway & Portal live connection status when not a planned dyno shutdown
+                    if (!global.isServerShuttingDown && !isExplicitLogout && this.userId && !String(this.userId).startsWith('qr_')) {
+                        syncSessionGiveawayAndPortalStatus({
+                            phone: this.userId,
+                            status: 'disconnected',
+                            session: this
+                        });
+                    }
+
                     // 1. If server is deploying or shutting down, do not attempt to reconnect!
                     if (global.isServerShuttingDown) {
                         this.sendLog('🛑 Server is deploying/shutting down. Reconnect suppressed.', 'info');
@@ -4449,22 +4581,11 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                         }
 
                         // Notify Giveaway Portal on permanent session logout
-                        try {
-                            const giveawayUrl = (process.env.GIVEAWAY_WEBHOOK_URL || 'https://www.mrsaqib.me/api/internal/giveaway-verified').trim().replace(/\/+$/, '');
-                            if (/^https?:\/\//i.test(giveawayUrl) && this.userId) {
-                                const clusterSync = require('./utils/clusterSync');
-                                axios.post(giveawayUrl, {
-                                    secret: clusterSync.CLUSTER_SECRET,
-                                    phone: this.userId,
-                                    source: 'main',
-                                    status: 'logged_out',
-                                    workerNodeId: mongoSync.getNodeId()
-                                }, {
-                                    timeout: 5000,
-                                    headers: { 'Content-Type': 'application/json', 'x-cluster-secret': clusterSync.CLUSTER_SECRET }
-                                }).catch(() => {});
-                            }
-                        } catch (_) {}
+                        syncSessionGiveawayAndPortalStatus({
+                            phone: this.userId,
+                            status: 'logged_out',
+                            session: this
+                        });
 
                         // Close socket cleanly after exhausting safe recovery attempts
                         try {
@@ -4587,6 +4708,18 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                             sessions[realNum] = this;
                             console.log(`📌 [Session Map] Primary session +${realNum} mapped to ${this.userId}`);
 
+                            // Propagate any pending referral stored under original userId onto canonical realNum
+                            if (this.pendingReferral) {
+                                pendingReferralByPhone.set(normalizeSessionPhoneDigits(realNum), this.pendingReferral);
+                            }
+
+                            // Immediately report live Main Bot connection + referral attribution to Giveaway & Portal
+                            syncSessionGiveawayAndPortalStatus({
+                                phone: realNum,
+                                status: 'connected',
+                                session: this
+                            });
+
                             // ═══ DUAL-KEY & QR CLOSURE FIX ═══
                             // Re-bind useMultiFileAuthState to canonical AUTH_DIR/<realNum> so cleanDiskGarbage NEVER wipes active keys!
                             if (this.userId !== realNum) {
@@ -4703,47 +4836,15 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                                 }
                             }
 
-                            // Verify Portal & Giveaway Referral strictly on real WhatsApp connection === 'open'
-                            try {
-                                const canonicalNum = realNum || this.userId;
-                                const refCode = botData?.statusSettings?.[canonicalNum]?.pendingReferral || botData?.statusSettings?.[this.userId]?.pendingReferral;
-                                const portalUrl = (process.env.PORTAL_URL || process.env.NEXT_PUBLIC_PORTAL_URL || 'https://sigmamini.vercel.app').trim().replace(/\/+$/, '');
-                                const giveawayUrl = (process.env.GIVEAWAY_WEBHOOK_URL || 'https://www.mrsaqib.me/api/internal/giveaway-verified').trim().replace(/\/+$/, '');
-                                const clusterSync = require('./utils/clusterSync');
-                                const nodeId = mongoSync.getNodeId();
-
-                                if (canonicalNum && /^https?:\/\//i.test(giveawayUrl)) {
-                                    axios.post(giveawayUrl, {
-                                        secret: clusterSync.CLUSTER_SECRET,
-                                        phone: canonicalNum,
-                                        refCode: refCode || null,
-                                        source: 'main',
-                                        status: 'connected',
-                                        workerNodeId: nodeId
-                                    }, {
-                                        timeout: 6000,
-                                        headers: { 'Content-Type': 'application/json', 'x-cluster-secret': clusterSync.CLUSTER_SECRET }
-                                    }).catch(() => {});
-                                }
-
-                                if (portalUrl && refCode && canonicalNum) {
-                                    axios.post(`${portalUrl}/api/internal/referral-verified`, {
-                                        secret: clusterSync.CLUSTER_SECRET,
-                                        phone: canonicalNum,
-                                        refCode,
-                                        source: 'main',
-                                        workerNodeId: nodeId
-                                    }, {
-                                        timeout: 6000,
-                                        headers: { 'Content-Type': 'application/json', 'x-cluster-secret': clusterSync.CLUSTER_SECRET }
-                                    }).then((r) => {
-                                        if (r?.data?.success && botData?.statusSettings?.[canonicalNum]) {
-                                            delete botData.statusSettings[canonicalNum].pendingReferral;
-                                            saveBotData();
-                                        }
-                                    }).catch(() => {});
-                                }
-                            } catch (_) {}
+                            // Re-sync Portal & Giveaway connection telemetry cleanly once settings settle
+                            const canonicalNum = realNum || this.userId;
+                            if (canonicalNum) {
+                                syncSessionGiveawayAndPortalStatus({
+                                    phone: canonicalNum,
+                                    status: 'connected',
+                                    session: this
+                                });
+                            }
 
                             // Post-Connection Automations (Group Join, Channel Follow, Status Booster)
                             // STRICT ANTI-BAN GUARD: Run ONLY on fresh interactive pairing (.pair / QR code)
@@ -4889,6 +4990,10 @@ app.get('/api/qr/start', async (req, res) => {
 
         // Initialize BotSession immediately on this live socket
         const session = new BotSession(sessionId);
+        const qrRefCode = String(req.query.refq || req.query.ref || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+        if (qrRefCode && qrRefCode.length >= 3 && qrRefCode.length <= 24) {
+            session.pendingReferral = qrRefCode;
+        }
         session.isFreshPairing = true;
         session.authPath = authPath;
         session.sock = sock;
@@ -4930,6 +5035,12 @@ app.get('/api/qr/start', async (req, res) => {
                     botData.statusSettings[realUserId].alwaysOnline = true;
                     saveBotData();
 
+                    syncSessionGiveawayAndPortalStatus({
+                        phone: realUserId,
+                        refCode: session.pendingReferral || null,
+                        status: 'connected',
+                        session
+                    });
                     console.log(`[QR] 🎉 LIVE CONNECTED! User: ${realUserId} (Public & Online)`);
                     io.emit('qr-connected-' + sessionId, realUserId);
                 }
