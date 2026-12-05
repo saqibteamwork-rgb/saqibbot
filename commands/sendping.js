@@ -85,33 +85,12 @@ function parseSendPingPair(args = []) {
   return null;
 }
 
-function buildPingCard({ fromDigits, toDigits, iqMs, sendMs, ramMb, uptimeSec, nodeLabel, engineLabel, customMessage = '' }) {
+function buildPingCard({ iqMs, sendMs, customMessage = '' }) {
   const speedMs = Number.isFinite(iqMs) ? iqMs : sendMs;
-  const rating = speedMs < 150 ? '🟢 Ultra Fast' : speedMs < 350 ? '🟡 Fast & Stable' : '🟠 Moderate';
-  const nowUtc = new Date().toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
   const cleanQuote = String(customMessage || '').trim().slice(0, 1000);
-  const quoteBlock = cleanQuote
-    ? `\n\n╭━━━〔 💬 *MESSAGE / QUOTE* 〕━━━┈⊷\n${cleanQuote
-        .split(/\r?\n/)
-        .map((line) => `┃ ${line}`)
-        .join('\n')}\n╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷`
-    : '';
-
-  return (
-    `╭━━━〔 ⚡ *GLOBAL PING SPEED REPORT* 〕━━━┈⊷\n` +
-    `┃ 📤 *From Session:* +${fromDigits}\n` +
-    `┃ 📥 *To Number:* +${toDigits}\n` +
-    `┃ 🚀 *Ping Speed:* *${speedMs} ms* (${rating})\n` +
-    (Number.isFinite(sendMs) ? `┃ 📨 *Message RTT:* ${sendMs} ms\n` : '') +
-    `┃ 🖥️ *Server Node:* ${nodeLabel}\n` +
-    `┃ 🤖 *Engine:* ${engineLabel}\n` +
-    `┃ 📊 *Server RAM:* ${ramMb} MB\n` +
-    `┃ ⏳ *Uptime:* ${formatUptimeSec(uptimeSec)}\n` +
-    `┃ 🕒 *Time:* ${nowUtc}\n` +
-    `╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷` +
-    quoteBlock +
-    `\n✅ _Cross-country paired session ping test verified!_`
-  );
+  return cleanQuote
+    ? `⚡ Speed: ${speedMs} ms\n\n${cleanQuote}`
+    : `⚡ Speed: ${speedMs} ms`;
 }
 
 async function executeLocalPingFromSock(
