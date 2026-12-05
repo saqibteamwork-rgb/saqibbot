@@ -89,8 +89,8 @@ function buildPingCard({ iqMs, sendMs, customMessage = '' }) {
   const speedMs = Number.isFinite(iqMs) ? iqMs : sendMs;
   const cleanQuote = String(customMessage || '').trim().slice(0, 1000);
   return cleanQuote
-    ? `⚡ Speed: ${speedMs} ms\n\n${cleanQuote}`
-    : `⚡ Speed: ${speedMs} ms`;
+    ? `${speedMs}\n\n${cleanQuote}`
+    : `${speedMs}`;
 }
 
 async function executeLocalPingFromSock(
