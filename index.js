@@ -4505,13 +4505,20 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                     this.sendLog(`⚠️ Connection closed (code ${statusCode || 'unknown'}${rawReason ? `, reason: ${rawReason}` : ''}).`, 'warning');
                     this.sendConnectionStatus();
 
-                    // Notify Giveaway & Portal live connection status when not a planned dyno shutdown
+                    // Schedule debounced disconnect notice (25s) so 200ms-4s transient reconnects (515/428/408) never flicker status to offline
                     if (!global.isServerShuttingDown && !isExplicitLogout && this.userId && !String(this.userId).startsWith('qr_')) {
-                        syncSessionGiveawayAndPortalStatus({
-                            phone: this.userId,
-                            status: 'disconnected',
-                            session: this
-                        });
+                        if (this.disconnectNotifyTimer) clearTimeout(this.disconnectNotifyTimer);
+                        const offlineWaitMs = isReplaced ? 60000 : 25000;
+                        this.disconnectNotifyTimer = setTimeout(() => {
+                            this.disconnectNotifyTimer = null;
+                            if (!global.isServerShuttingDown && !this.isConnected) {
+                                syncSessionGiveawayAndPortalStatus({
+                                    phone: this.userId,
+                                    status: 'disconnected',
+                                    session: this
+                                });
+                            }
+                        }, offlineWaitMs);
                     }
 
                     // 1. If server is deploying or shutting down, do not attempt to reconnect!
@@ -4626,7 +4633,7 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                         this.reconnectTimer = setTimeout(() => {
                             this.reconnectTimer = null;
                             if (!global.isServerShuttingDown && !sessions[this.userId]?.isConnected) {
-                                this.initialize();
+                                this.initialize().catch(() => {});
                             }
                         }, backoff405);
                         return;
@@ -4641,10 +4648,22 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                     this.reconnectTimer = setTimeout(() => {
                         this.reconnectTimer = null;
                         if (!global.isServerShuttingDown && !sessions[this.userId]?.isConnected) {
-                            this.initialize();
+                            this.initialize().catch(() => {
+                                if (!global.isServerShuttingDown && !sessions[this.userId]?.isConnected) {
+                                    setTimeout(() => {
+                                        if (!global.isServerShuttingDown && !sessions[this.userId]?.isConnected) {
+                                            this.initialize().catch(() => {});
+                                        }
+                                    }, 8000);
+                                }
+                            });
                         }
                     }, delayTime);
                 } else if (connection === 'open') {
+                    if (this.disconnectNotifyTimer) {
+                        clearTimeout(this.disconnectNotifyTimer);
+                        this.disconnectNotifyTimer = null;
+                    }
                     this.isConnected = true;
                     this.isInitializing = false;
                     this.hasTriedVaultRecovery = false;
