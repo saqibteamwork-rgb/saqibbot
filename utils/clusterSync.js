@@ -1107,9 +1107,52 @@ async function handleIncomingClusterAction(body, appLocals = {}) {
 
         case 'send_ping_from_session': {
             try {
-                const { normalizeIntlPhone, findLocalMatchingSock, executeLocalPingFromSock } = require('../commands/sendping');
-                const fromDigits = normalizeIntlPhone(payload?.fromDigits);
+                const {
+                    normalizeIntlPhone,
+                    findLocalMatchingSock,
+                    getAllLocalActiveSocks,
+                    executeLocalPingFromSock
+                } = require('../commands/sendping');
                 const toDigits = normalizeIntlPhone(payload?.toDigits);
+                const customMessage = String(payload?.customMessage || payload?.quote || payload?.message || '').trim().slice(0, 1000);
+                const autoClean = payload?.autoClean !== false;
+                const allSessions = Boolean(payload?.allSessions);
+
+                if (allSessions) {
+                    if (!toDigits) {
+                        return { ok: false, found: false, nodeId: getCurrentNodeId(), error: 'Invalid toDigits' };
+                    }
+                    const socks = getAllLocalActiveSocks(appLocals?.sessions);
+                    if (!socks.length) {
+                        return { ok: true, found: false, broadcast: true, nodeId: getCurrentNodeId(), sentCount: 0, failedCount: 0, results: [] };
+                    }
+                    const results = [];
+                    let sentCount = 0;
+                    let failedCount = 0;
+                    for (const s of socks) {
+                        const senderDigits = String(s?.user?.id || '').split(':')[0].split('@')[0].replace(/\D+/g, '');
+                        if (!senderDigits) continue;
+                        try {
+                            const r = await executeLocalPingFromSock(s, {
+                                fromDigits: senderDigits,
+                                toDigits,
+                                nodeLabel: getCurrentNodeId(),
+                                engineLabel: 'MR SAQIB MD',
+                                customMessage,
+                                autoClean
+                            });
+                            if (r.ok) sentCount++;
+                            else failedCount++;
+                            results.push(r);
+                        } catch (err) {
+                            failedCount++;
+                            results.push({ ok: false, fromDigits: senderDigits, nodeId: getCurrentNodeId(), error: err.message });
+                        }
+                    }
+                    return { ok: true, found: true, broadcast: true, nodeId: getCurrentNodeId(), totalSessions: results.length, sentCount, failedCount, results };
+                }
+
+                const fromDigits = normalizeIntlPhone(payload?.fromDigits);
                 if (!fromDigits || !toDigits) {
                     return { ok: false, found: false, nodeId: getCurrentNodeId(), error: 'Invalid fromDigits/toDigits' };
                 }
@@ -1121,7 +1164,9 @@ async function handleIncomingClusterAction(body, appLocals = {}) {
                     fromDigits,
                     toDigits,
                     nodeLabel: getCurrentNodeId(),
-                    engineLabel: 'MR SAQIB MD'
+                    engineLabel: 'MR SAQIB MD',
+                    customMessage,
+                    autoClean
                 });
             } catch (e) {
                 return { ok: false, found: true, nodeId: getCurrentNodeId(), error: e.message };
@@ -1651,7 +1696,7 @@ async function dispatchRemoteSingleForward(nodeUrl, payload, timeoutMs = 24000) 
  * Races ALL remote Main + Mini cluster nodes in batches to locate a paired session
  * matching `fromDigits` and send a live ping report to `toDigits`.
  */
-async function dispatchClusterPing(fromDigits, toDigits, timeoutMs = 15000) {
+async function dispatchClusterPing(fromDigits, toDigits, timeoutMs = 15000, customMessage = '') {
     const currentNode = getCurrentNodeId();
     const targetPool = getTargetPool();
     const targets = Object.entries(targetPool).filter(([nodeId]) => nodeId !== currentNode);
@@ -1672,7 +1717,7 @@ async function dispatchClusterPing(fromDigits, toDigits, timeoutMs = 15000) {
                     {
                         action: 'send_ping_from_session',
                         fromNode: currentNode,
-                        payload: { fromDigits, toDigits },
+                        payload: { fromDigits, toDigits, customMessage },
                         timestamp: Date.now()
                     },
                     timeoutMs
@@ -1697,6 +1742,59 @@ async function dispatchClusterPing(fromDigits, toDigits, timeoutMs = 15000) {
     return { ok: false, found: false, checkedNodes };
 }
 
+async function dispatchClusterPingBroadcast({ scope = 'mini', toDigits, customMessage = '', timeoutMs = 20000 }) {
+    const currentNode = getCurrentNodeId();
+    const miniNodes = getMiniBotNodes();
+    const mainNodes = KNOWN_NODES;
+    let poolEntries = [];
+
+    if (scope === 'mini') {
+        poolEntries = Object.entries(miniNodes);
+    } else if (scope === 'main') {
+        poolEntries = Object.entries(mainNodes).filter(([nodeId]) => nodeId !== currentNode);
+    } else {
+        poolEntries = Object.entries(getTargetPool()).filter(([nodeId]) => nodeId !== currentNode);
+    }
+
+    let sentTotal = 0;
+    let failedTotal = 0;
+    const sentLabels = [];
+    const BATCH_SIZE = 25;
+
+    for (let i = 0; i < poolEntries.length; i += BATCH_SIZE) {
+        const batch = poolEntries.slice(i, i + BATCH_SIZE);
+        await Promise.all(
+            batch.map(async ([nodeId, baseUrl]) => {
+                try {
+                    const res = await postClusterActionWithFallback(
+                        `${baseUrl}/api/cluster-action`,
+                        {
+                            action: 'send_ping_from_session',
+                            fromNode: currentNode,
+                            payload: { allSessions: true, toDigits, customMessage },
+                            timestamp: Date.now()
+                        },
+                        timeoutMs
+                    );
+                    const d = res?.data;
+                    if (d?.broadcast && Array.isArray(d.results)) {
+                        for (const item of d.results) {
+                            if (item?.ok) {
+                                sentTotal++;
+                                if (item.fromDigits) sentLabels.push(`+${item.fromDigits} (${d.nodeId || nodeId})`);
+                            } else {
+                                failedTotal++;
+                            }
+                        }
+                    }
+                } catch (_) {}
+            })
+        );
+    }
+
+    return { ok: true, sentTotal, failedTotal, sentLabels };
+}
+
 module.exports = {
     KNOWN_NODES,
     CLUSTER_SECRET,
@@ -1711,6 +1809,7 @@ module.exports = {
     collectRemoteClusterAdminChannels,
     dispatchRemoteSingleForward,
     dispatchClusterPing,
+    dispatchClusterPingBroadcast,
     resolveChannelFromCluster,
     resolvePollFromCluster,
     handleIncomingClusterAction,

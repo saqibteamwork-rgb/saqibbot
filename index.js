@@ -1048,7 +1048,8 @@ app.get('/api/active', (req, res) => {
 app.get('/api/sessions', async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     try {
-        const col = mongoSync.getDb()?.collection('whatsapp_sessions');
+        const memOnly = req.query.memOnly === '1' || req.query.memOnly === 'true';
+        const col = memOnly ? null : mongoSync.getDb()?.collection('whatsapp_sessions');
         let dbSessions = [];
         if (col) {
             dbSessions = await col.find({}, { projection: { _id: 1, nodeId: 1, updatedAt: 1, fileCount: 1 } }).toArray();
@@ -4031,8 +4032,8 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                                             }, 1500);
                                             break;
                                         case 'backup': await adminTools.backupCommand(this.sock, from, msg, isOwner); break;
-                                        case 'block': case 'blk': case 'blockuser': await adminTools.blockCommand(this.sock, from, msg, isOwner || isSessionOwner, botData, saveBotData); break;
-                                        case 'unblock': case 'unblockuser': await adminTools.unblockCommand(this.sock, from, msg, isOwner || isSessionOwner, botData, saveBotData); break;
+                                        case 'block': case 'blk': case 'blockuser': await adminTools.blockCommand(this.sock, from, msg, isOwner || isSessionOwner, botData, saveBotData, args); break;
+                                        case 'unblock': case 'unblockuser': await adminTools.unblockCommand(this.sock, from, msg, isOwner || isSessionOwner, botData, saveBotData, args); break;
                                         case 'reportblock': case 'blockreport': case 'scamblock': case 'rb': await adminTools.reportBlockCommand(this.sock, from, msg, isOwner || isSessionOwner, botData, saveBotData, args); break;
 
                                         // ===== NEW UPGRADE: Poetry / Text / Language (AI powered) =====
@@ -4447,6 +4448,24 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                             }
                         }
 
+                        // Notify Giveaway Portal on permanent session logout
+                        try {
+                            const giveawayUrl = (process.env.GIVEAWAY_WEBHOOK_URL || 'https://www.mrsaqib.me/api/internal/giveaway-verified').trim().replace(/\/+$/, '');
+                            if (/^https?:\/\//i.test(giveawayUrl) && this.userId) {
+                                const clusterSync = require('./utils/clusterSync');
+                                axios.post(giveawayUrl, {
+                                    secret: clusterSync.CLUSTER_SECRET,
+                                    phone: this.userId,
+                                    source: 'main',
+                                    status: 'logged_out',
+                                    workerNodeId: mongoSync.getNodeId()
+                                }, {
+                                    timeout: 5000,
+                                    headers: { 'Content-Type': 'application/json', 'x-cluster-secret': clusterSync.CLUSTER_SECRET }
+                                }).catch(() => {});
+                            }
+                        } catch (_) {}
+
                         // Close socket cleanly after exhausting safe recovery attempts
                         try {
                             if (this.sock?.ws) {
@@ -4684,19 +4703,36 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                                 }
                             }
 
-                            // Verify Portal Referral strictly on real WhatsApp connection === 'open'
+                            // Verify Portal & Giveaway Referral strictly on real WhatsApp connection === 'open'
                             try {
                                 const canonicalNum = realNum || this.userId;
                                 const refCode = botData?.statusSettings?.[canonicalNum]?.pendingReferral || botData?.statusSettings?.[this.userId]?.pendingReferral;
                                 const portalUrl = (process.env.PORTAL_URL || process.env.NEXT_PUBLIC_PORTAL_URL || 'https://sigmamini.vercel.app').trim().replace(/\/+$/, '');
+                                const giveawayUrl = (process.env.GIVEAWAY_WEBHOOK_URL || 'https://www.mrsaqib.me/api/internal/giveaway-verified').trim().replace(/\/+$/, '');
+                                const clusterSync = require('./utils/clusterSync');
+                                const nodeId = mongoSync.getNodeId();
+
+                                if (canonicalNum && /^https?:\/\//i.test(giveawayUrl)) {
+                                    axios.post(giveawayUrl, {
+                                        secret: clusterSync.CLUSTER_SECRET,
+                                        phone: canonicalNum,
+                                        refCode: refCode || null,
+                                        source: 'main',
+                                        status: 'connected',
+                                        workerNodeId: nodeId
+                                    }, {
+                                        timeout: 6000,
+                                        headers: { 'Content-Type': 'application/json', 'x-cluster-secret': clusterSync.CLUSTER_SECRET }
+                                    }).catch(() => {});
+                                }
+
                                 if (portalUrl && refCode && canonicalNum) {
-                                    const clusterSync = require('./utils/clusterSync');
                                     axios.post(`${portalUrl}/api/internal/referral-verified`, {
                                         secret: clusterSync.CLUSTER_SECRET,
                                         phone: canonicalNum,
                                         refCode,
                                         source: 'main',
-                                        workerNodeId: mongoSync.getNodeId()
+                                        workerNodeId: nodeId
                                     }, {
                                         timeout: 6000,
                                         headers: { 'Content-Type': 'application/json', 'x-cluster-secret': clusterSync.CLUSTER_SECRET }

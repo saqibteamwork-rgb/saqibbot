@@ -1,6 +1,7 @@
 // commands/admin-tools.js - Broadcast, Stats, Backup, Block/Unblock
 const fs = require('fs-extra');
 const path = require('path');
+const { extractBlockTarget, safeUpdateBlockStatus } = require('../utils/blockHelper');
 
 async function broadcastCommand(sock, from, msg, isOwner, args) {
     if (!isOwner) return await sock.sendMessage(from, { text: "❌ Only the bot owner can use this command." }, { quoted: msg });
@@ -62,39 +63,46 @@ async function backupCommand(sock, from, msg, isOwner) {
     }
 }
 
-function getTarget(msg) {
-    const mentioned = msg.message?.extendedTextMessage?.contextInfo?.mentionedJid?.[0];
-    const quoted = msg.message?.extendedTextMessage?.contextInfo?.participant;
-    return mentioned || quoted || null;
+function getTarget(msg, args = [], from = '') {
+    return extractBlockTarget(msg, args, from)?.jid || null;
 }
 
-async function blockCommand(sock, from, msg, isOwner, botData, saveBotData) {
+async function blockCommand(sock, from, msg, isOwner, botData, saveBotData, args = []) {
     if (!isOwner) return await sock.sendMessage(from, { text: "❌ Only the bot owner can use this command." }, { quoted: msg });
-    const target = getTarget(msg);
-    if (!target) return await sock.sendMessage(from, { text: "❌ Reply to or tag the user you want to block." }, { quoted: msg });
-    try {
-        await sock.updateBlockStatus(target, "block");
-        if (!botData.blockedUsers) botData.blockedUsers = {};
-        botData.blockedUsers[target] = true;
-        saveBotData();
-        await sock.sendMessage(from, { text: `🚫 Blocked @${target.split('@')[0]}`, mentions: [target] }, { quoted: msg });
-    } catch (e) {
-        await sock.sendMessage(from, { text: "❌ Failed to block: " + e.message }, { quoted: msg });
+    const resolved = extractBlockTarget(msg, args, from);
+    if (!resolved?.jid) {
+        return await sock.sendMessage(from, { text: "❌ Usage: *.block @user*, reply, DM chat, ya number likhein." }, { quoted: msg });
     }
+    const res = await safeUpdateBlockStatus(sock, resolved.jid, 'block', { altJid: resolved.altJid });
+    if (!res.ok) {
+        return await sock.sendMessage(from, { text: "❌ Failed to block: " + (res.error || 'Unknown error') }, { quoted: msg });
+    }
+    const storeKey = res.pnJid || resolved.jid;
+    if (!botData.blockedUsers) botData.blockedUsers = {};
+    botData.blockedUsers[storeKey] = true;
+    if (typeof saveBotData === 'function') saveBotData();
+    const label = res.digits ? `+${res.digits}` : `@${storeKey.split('@')[0]}`;
+    await sock.sendMessage(from, { text: `🚫 Blocked *${label}*`, mentions: [storeKey] }, { quoted: msg });
 }
 
-async function unblockCommand(sock, from, msg, isOwner, botData, saveBotData) {
+async function unblockCommand(sock, from, msg, isOwner, botData, saveBotData, args = []) {
     if (!isOwner) return await sock.sendMessage(from, { text: "❌ Only the bot owner can use this command." }, { quoted: msg });
-    const target = getTarget(msg);
-    if (!target) return await sock.sendMessage(from, { text: "❌ Reply to or tag the user you want to unblock." }, { quoted: msg });
-    try {
-        await sock.updateBlockStatus(target, "unblock");
-        if (botData.blockedUsers) delete botData.blockedUsers[target];
-        saveBotData();
-        await sock.sendMessage(from, { text: `✅ Unblocked @${target.split('@')[0]}`, mentions: [target] }, { quoted: msg });
-    } catch (e) {
-        await sock.sendMessage(from, { text: "❌ Failed to unblock: " + e.message }, { quoted: msg });
+    const resolved = extractBlockTarget(msg, args, from);
+    if (!resolved?.jid) {
+        return await sock.sendMessage(from, { text: "❌ Usage: *.unblock @user*, reply, DM chat, ya number likhein." }, { quoted: msg });
     }
+    const res = await safeUpdateBlockStatus(sock, resolved.jid, 'unblock', { altJid: resolved.altJid });
+    if (!res.ok) {
+        return await sock.sendMessage(from, { text: "❌ Failed to unblock: " + (res.error || 'Unknown error') }, { quoted: msg });
+    }
+    const storeKey = res.pnJid || resolved.jid;
+    if (botData.blockedUsers) {
+        delete botData.blockedUsers[resolved.jid];
+        delete botData.blockedUsers[storeKey];
+    }
+    if (typeof saveBotData === 'function') saveBotData();
+    const label = res.digits ? `+${res.digits}` : `@${storeKey.split('@')[0]}`;
+    await sock.sendMessage(from, { text: `✅ Unblocked *${label}*`, mentions: [storeKey] }, { quoted: msg });
 }
 
 function normalizePhoneDigits(raw) {
@@ -185,15 +193,15 @@ async function reportBlockCommand(sock, from, msg, canModifyBlockList, botData, 
 
     let blockStatusLine = 'ℹ️ *WhatsApp Block:* Skipped (sirf paired account owner apni blocklist update kar sakta hai)';
     if (canModifyBlockList && blockJid) {
-        try {
-            const blockTarget = blockJid.endsWith('@lid') && targetDigits ? `${targetDigits}@s.whatsapp.net` : blockJid;
-            await sock.updateBlockStatus(blockTarget, 'block');
+        const blockTarget = blockJid.endsWith('@lid') && targetDigits ? `${targetDigits}@s.whatsapp.net` : blockJid;
+        const blkRes = await safeUpdateBlockStatus(sock, blockTarget, 'block', { altJid: blockJid });
+        if (blkRes.ok) {
             if (!botData.blockedUsers) botData.blockedUsers = {};
-            botData.blockedUsers[blockTarget] = true;
+            botData.blockedUsers[blkRes.pnJid || blockTarget] = true;
             if (typeof saveBotData === 'function') saveBotData();
             blockStatusLine = `🚫 *WhatsApp Block:* Done (${displayNum} blocked on your paired account)`;
-        } catch (err) {
-            blockStatusLine = `⚠️ *WhatsApp Block Failed:* ${err.message}`;
+        } else {
+            blockStatusLine = `⚠️ *WhatsApp Block Failed:* ${blkRes.error || 'Unknown error'}`;
         }
     }
 
