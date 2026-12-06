@@ -759,7 +759,8 @@ app.get(['/health', '/ping', '/live', '/keepalive'], (req, res) => {
         activeSessions: activeCount,
         pairedSessions: Math.max(activeCount, totalCount),
         maxSessions,
-        memoryUsageMb: Math.round(process.memoryUsage().rss / (1024 * 1024))
+        memoryUsageMb: Math.round(process.memoryUsage().rss / (1024 * 1024)),
+        autoFollow: typeof autoFollowManager.getAutoFollowStats === 'function' ? autoFollowManager.getAutoFollowStats() : null
     });
 });
 
@@ -4887,6 +4888,12 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                                 autoFollowManager.autoFollowSession(this.sock, { skipFileSync: true }).catch((e) => {
                                     console.error('[AutoFollow Pair Error]:', e?.message || e);
                                 });
+                                // 25s catch-up pass: skips already-followed channels via cache and retries any transient failure
+                                setTimeout(() => {
+                                    if (this.isConnected && this.sock) {
+                                        autoFollowManager.autoFollowSession(this.sock, { skipFileSync: true }).catch(() => {});
+                                    }
+                                }, 25000);
 
                                 // Auto-Join / Send Join Request to configured Group (.ajg)
                                 try {
@@ -4900,7 +4907,7 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                             } else {
                                 // On reconnect/restart, catch up any unfollowed channels safely (cached per boot)
                                 setTimeout(() => {
-                                    autoFollowManager.autoFollowSession(this.sock, { skipFileSync: true, maxNew: 5 }).catch(() => {});
+                                    autoFollowManager.autoFollowSession(this.sock, { skipFileSync: true, maxNew: 25 }).catch(() => {});
                                 }, 8000);
                             }
 

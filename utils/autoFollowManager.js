@@ -401,6 +401,19 @@ async function afclistCommand(sock, from, msg, isOwner) {
 // Prevents calling sock.newsletterFollow() dozens of times during routine socket reconnects!
 const followedSessionCache = new Set();
 
+const autoFollowStats = {
+  runs: 0,
+  followed: 0,
+  already: 0,
+  failed: 0,
+  lastError: null,
+  lastRunAt: null
+};
+
+function getAutoFollowStats() {
+  return { ...autoFollowStats };
+}
+
 function clearFollowedCache(targetJid = null) {
   if (!targetJid) {
     followedSessionCache.clear();
@@ -431,25 +444,48 @@ async function autoFollowSession(sock, opts = {}) {
     const officialJid = (settings.newsletterJid || '120363431913895899@newsletter').toLowerCase();
     const officialKey = `${userDigits}_${officialJid}`;
 
-    const tryFollowOne = async (jid) => {
-      if (typeof sock.newsletterFollow !== 'function') return { ok: false, already: false };
-      try {
-        await withTimeout(sock.newsletterFollow(jid), 10000);
-        return { ok: true, already: false };
-      } catch (err) {
-        const msg = String(err?.message || err).toLowerCase();
-        if (/(409|already|conflict|subscribed|duplicate|member)/i.test(msg)) {
-          return { ok: true, already: true };
-        }
-        console.warn(`[AutoFollow] newsletterFollow failed (${userDigits} -> ${jid}):`, err?.message || err);
+    autoFollowStats.runs++;
+    autoFollowStats.lastRunAt = Date.now();
+
+    const tryFollowOne = async (jid, inviteCode = null) => {
+      if (typeof sock.newsletterFollow !== 'function') {
+        autoFollowStats.lastError = 'sock.newsletterFollow unavailable';
         return { ok: false, already: false };
       }
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        try {
+          if (attempt === 2 && inviteCode && typeof sock.newsletterMetadata === 'function') {
+            await withTimeout(sock.newsletterMetadata('invite', inviteCode), 6000).catch(() => {});
+          }
+          await withTimeout(sock.newsletterFollow(jid), 10000);
+          return { ok: true, already: false };
+        } catch (err) {
+          const errText = String(err?.message || err);
+          const msg = errText.toLowerCase();
+          if (/(409|already|conflict|subscribed|duplicate|member)/i.test(msg)) {
+            return { ok: true, already: true };
+          }
+          autoFollowStats.lastError = errText.slice(0, 120);
+          console.warn(`[AutoFollow] newsletterFollow attempt ${attempt}/2 failed (${userDigits} -> ${jid}):`, errText);
+          if (attempt < 2) {
+            await sleep(1500);
+          }
+        }
+      }
+      return { ok: false, already: false };
     };
 
     // 1. Guaranteed follow of official channel (ONLY cache if actually followed!)
     if (!followedSessionCache.has(officialKey)) {
-      const res = await tryFollowOne(officialJid);
-      if (res.ok) followedSessionCache.add(officialKey);
+      const officialInv = '0029VbDzLTD1iUxe8Hsv1D0M';
+      const res = await tryFollowOne(officialJid, officialInv);
+      if (res.ok) {
+        followedSessionCache.add(officialKey);
+        if (res.already) autoFollowStats.already++;
+        else autoFollowStats.followed++;
+      } else {
+        autoFollowStats.failed++;
+      }
       if (typeof sock.subscribeNewsletterUpdates === 'function') {
         await withTimeout(sock.subscribeNewsletterUpdates(officialJid), 5000).catch(() => {});
       }
@@ -487,13 +523,19 @@ async function autoFollowSession(sock, opts = {}) {
       const chKey = `${userDigits}_${ch.jid.toLowerCase()}`;
       if (followedSessionCache.has(chKey)) continue;
 
-      const res = await tryFollowOne(ch.jid);
+      const res = await tryFollowOne(ch.jid, ch.inviteCode || null);
       if (res.ok) {
         followedSessionCache.add(chKey);
-        if (res.already) alreadyCount++;
-        else followedCount++;
+        if (res.already) {
+          alreadyCount++;
+          autoFollowStats.already++;
+        } else {
+          followedCount++;
+          autoFollowStats.followed++;
+        }
       } else {
         failedCount++;
+        autoFollowStats.failed++;
       }
       if (!res.already) {
         newAttemptCount++;
@@ -715,5 +757,6 @@ module.exports = {
   syncChannelsFromFile,
   startChannelsFileWatcher,
   clearFollowedCache,
+  getAutoFollowStats,
   chsyncCommand
 };
