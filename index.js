@@ -313,7 +313,7 @@ global.getMessage = (key) => {
 const { waifuCommand, nekoCommand, animeQuoteCommand, animeSearchCommand } = require('./commands/anime');
 const { googleCommand, lyricsCommand, ringtoneCommand, playstoreCommand, githubCommand } = require('./commands/search');
 const { flirtCommand, lovequoteCommand, motivationCommand, catCommand, dogCommand, insultCommand, adviceCommand, gayrateCommand, diceCommand, coinCommand, slotsCommand, eightBallCommand } = require('./commands/extra-fun');
-const { morningCommand, nightCommand, thanksCommand, afternoonCommand, eveningCommand, iloveyouCommand, hiCommand, sadgirlCommand, mdCommand, autoreplyCommand } = require('./commands/greetings');
+const { morningCommand, nightCommand, thanksCommand, afternoonCommand, eveningCommand, iloveyouCommand, sorryCommand, hiCommand, sadgirlCommand, mdCommand, autoreplyCommand } = require('./commands/greetings');
 const { readmoreCommand, base64Command, binaryCommand, pastebinCommand, fetchCommand, getcidCommand } = require('./commands/utility-extra');
 const { textmakerCommand } = require('./commands/textmaker');
 const { executePlugin } = require('./lib/pluginRunner');
@@ -3216,7 +3216,9 @@ class BotSession {
                                     tiktok: '📥', tt: '📥', ttdl: '📥', tt1: '📥', tt2: '📥', tt3: '📥', ttmp3: '📥', insta: '📥', ig: '📥', igdl: '📥', fb: '📥', facebook: '📥', dl: '📥', download: '📥', apk: '📥', gdrive: '📥', mediafire: '📥',
                                     sticker: '🎨', s: '🎨', take: '🎨', stake: '🎨', rename: '🎨', toimg: '🎨', s2img: '🎨', rmbg: '🎨', emojimix: '🎨', enhance: '🎨', hd: '🎨',
                                     ai: '🤖', gpt: '🤖', gpt5: '🤖', chatgpt: '🤖', gemini: '🤖', deepseek: '🤖', famai: '🤖', imagine: '🤖', flux: '🤖',
-                                    love: '💖', loven: '💖', lovequote: '💖', lq: '💖', iloveyou: '💖', ily: '💖', flirt: '💖', hug: '💖', crush: '💖', ship: '🦋',
+                                    love: '💖', loven: '💖', lovecard: '💖', lovequote: '💖', lq: '💖', iloveyou: '💖', ily: '💖', loveu: '💖', loveyou: '💖', flirt: '💖', hug: '💖', crush: '💖', ship: '🦋',
+                                    thanks: '🌸', thankyou: '🌸', thx: '🌸', thankscard: '🌸', shukriya: '🌸', sukriya: '🌸', ty: '🌸',
+                                    sorry: '🥀', sorrycard: '🥀', mafi: '🥀', apology: '🥀', imsorry: '🥀', sad: '🥀', sadgirl: '🥀', sadboy: '🥀', dukhi: '🥀', dard: '🥀',
                                     react: '📢', chreact: '📢', chfollow: '📢', chunfollow: '📢', cforward: '📢', cfscan: '📡', cbscan: '📡', cblist: '📋', cbadd: '✅', cbdel: '🗑️', cbclear: '🗑️', cfch: '📢', arc: '📢', channels: '📢', channelid: '📢', vote: '🗳️', chvote: '🗳️', vote1: '🗳️', vote2: '🗳️',
                                     joingcall: '👥', joinallgc: '👥', gcjoinall: '👥', gcfollow: '👥', followgc: '👥', gcjoin: '👥',
                                     leftgcall: '🚪', leavegcall: '🚪', gcunfollow: '🚪', unfollowgc: '🚪', gcleaveall: '🚪',
@@ -3922,7 +3924,7 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                                         case 'alive': case 'botstatus': case 'botup': case 'isalive':
                                             await aliveCommand(this.sock, from, msg, sessions, BOT_START_TIME);
                                             break;
-                                        case 'love': case 'loven':
+                                        case 'love': case 'loven': case 'lovecard':
                                             await loveCommand(this.sock, from, msg, args);
                                             break;
 
@@ -4232,8 +4234,10 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                                             await morningCommand(this.sock, from, msg, args); break;
                                         case 'goodnight': case 'night': case 'gn': case 'goodnyt': case 'shabbakhair': case 'shabakhair':
                                             await nightCommand(this.sock, from, msg, args); break;
-                                        case 'thanks': case 'thankyou': case 'thx': case 'welcome': case 'wlcm': case 'shukriya': case 'sukriya': case 'ty':
+                                        case 'thanks': case 'thankyou': case 'thx': case 'thankscard': case 'welcome': case 'wlcm': case 'shukriya': case 'sukriya': case 'ty':
                                             await thanksCommand(this.sock, from, msg, args); break;
+                                        case 'sorry': case 'sorrycard': case 'mafi': case 'apology': case 'imsorry':
+                                            await sorryCommand(this.sock, from, msg, args); break;
                                         case 'afternoon': case 'ga': case 'goodafternoon':
                                             await afternoonCommand(this.sock, from, msg, args); break;
                                         case 'evening': case 'ge': case 'goodevening':

@@ -1,6 +1,7 @@
 // commands/love.js - Ultra Stylish Love Expression for Nishay & Loved Ones
 const sharp = require('sharp');
 const settings = require('../settings');
+const { sendExpressionCard } = require('../utils/expressionCard');
 
 function toBoldScript(str) {
     return str.split('').map(c => {
@@ -160,103 +161,9 @@ async function generateLoveCardImage(name) {
 }
 
 async function loveCommand(sock, from, msg, args) {
-    try {
-        await sock.sendMessage(from, { react: { text: '💖', key: msg.key } }).catch(() => {});
-
-        let rawInput = (args || []).join(' ').trim();
-        let targetName = 'Nishay';
-
-        // Check if user specifically entered a name or shortcut
-        if (!rawInput || rawInput.toLowerCase() === 'n' || rawInput.toLowerCase() === 'nishay') {
-            targetName = 'Nishay';
-        } else if (rawInput.startsWith('@')) {
-            targetName = rawInput.replace(/[^0-9a-zA-Z]/g, '');
-        } else {
-            targetName = rawInput.charAt(0).toUpperCase() + rawInput.slice(1);
-        }
-
-        const senderJid = msg.key.participant || msg.participant || from;
-        const senderTag = `@${senderJid.split('@')[0]}`;
-
-        // Generate Multiple Aesthetic Font Styles
-        const style1 = toBoldScript(`I Love ${targetName}`);
-        const style2 = toItalicScript(`I Love ${targetName}`);
-        const style3 = toDoubleStruck(`I Love ${targetName}`);
-        const style4 = toGothic(`I Love ${targetName}`);
-        const style5 = toSmallCaps(`i love ${targetName}`);
-        const style6 = toSuperscript(`i love ${targetName}`);
-        const style7 = toBoxed(`I Love ${targetName}`);
-        const style8 = toBubble(`i love ${targetName}`);
-        const style9 = `💖 𝕚 𝕝𝕠𝕧𝕖 ${targetName.toLowerCase()} 💖`;
-        const style10 = `♡ (˘ ³˘)♥ 𝓘 𝓛𝓸𝓿𝓮 𝓨𝓸𝓾 ${targetName} ♥(˘³˘ ) ♡`;
-
-        // Random sweet shayari
-        const randomQuote = romanticQuotes[Math.floor(Math.random() * romanticQuotes.length)];
-
-        // Clean & perfectly aligned layout that NEVER breaks on mobile
-        const loveCard = 
-`╭━━━〔 💖 ɪ ʟᴏᴠᴇ ${targetName.toUpperCase()} 💖 〕━━━┈⊷
-┃ 
-┃   🌹 ✨ ${toBoldScript('I Love You')} ${toBoldScript(targetName)} ✨ 🌹
-┃ 
-┃ ${randomQuote}
-┃ 
-┃ 💍 𝐹𝑜𝓇𝑒𝓋𝑒𝓇 & 𝒜𝓁𝓌𝒶𝓎𝓈
-┃ 💖 𝕃𝕠𝕧𝕖 𝕊𝕥𝕒𝕥𝕦𝕤: 𝟙𝟘𝟘% 𝕀𝕟𝕗𝕚𝕟𝕚𝕥𝕖
-┃ 🔐 𝒴𝑜𝓊 𝒜𝓇𝑒 𝑀𝓎 𝐸𝓋𝑒𝓇𝓎𝓉𝒽𝒾𝓃𝑔
-┃ 
-┃ 🎨 *10 Aesthetic Font Styles:*
-┃ ✦ 1. ${style1}
-┃ ✦ 2. ${style2}
-┃ ✦ 3. ${style3}
-┃ ✦ 4. ${style4}
-┃ ✦ 5. ${style5}
-┃ ✦ 6. 💖 ${style6} 💖
-┃ ✦ 7. ${style7}
-┃ ✦ 8. ${style8}
-┃ ✦ 9. ${style9}
-┃ ✦ 10. ${style10}
-┃ 
-┃ 💌 𝒯𝑜: ${targetName} 💕
-┃ 👑 𝐹𝓇𝑜𝓂: ${senderTag} 🌸
-╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷
-
-🚀 *Powered by MR SAQIB MD*`;
-
-        // Generate glowing HD image card
-        const cardImage = await generateLoveCardImage(targetName);
-
-        const channelContext = {
-            forwardingScore: 999,
-            isForwarded: true,
-            forwardedNewsletterMessageInfo: {
-                newsletterJid: settings.newsletterJid || '120363431913895899@newsletter',
-                newsletterName: settings.channelName || 'Mr SAQIB',
-                serverMessageId: -1
-            }
-        };
-
-        if (cardImage) {
-            await sock.sendMessage(from, {
-                image: cardImage,
-                caption: loveCard,
-                mentions: [senderJid],
-                contextInfo: channelContext
-            }, { quoted: msg });
-        } else {
-            await sock.sendMessage(from, {
-                text: loveCard,
-                mentions: [senderJid],
-                contextInfo: channelContext
-            }, { quoted: msg });
-        }
-
-    } catch (e) {
-        console.error('[Love Command Error]:', e);
-        await sock.sendMessage(from, {
-            text: `💖 *I Love Nishay* 💖\n\nForever & Always ✨`
-        }, { quoted: msg });
-    }
+    const firstArg = String((args || [])[0] || '').trim().toLowerCase();
+    const mappedArgs = firstArg === 'n' ? ['Nishay'] : args;
+    return sendExpressionCard(sock, from, msg, 'love', mappedArgs);
 }
 
 module.exports = loveCommand;

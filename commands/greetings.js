@@ -13,6 +13,7 @@
  */
 
 const { jidNormalizedUser } = require('@whiskeysockets/baileys');
+const { sendExpressionCard } = require('../utils/expressionCard');
 
 const MORNING_WISHES = [
     "🌅 *Subah Bakhair!* Naye din ki nayi umangen aur nayi roshni aapke liye dheron khushiyan laye!",
@@ -181,43 +182,7 @@ async function nightCommand(sock, from, msg, args = []) {
 }
 
 async function thanksCommand(sock, from, msg, args = []) {
-    try {
-        await sock.sendMessage(from, { react: { text: '😇', key: msg.key } }).catch(() => {});
-        const reply = getRandom(THANKS_REPLIES);
-        const { targetJid, senderName } = getTargetInfo(sock, from, msg);
-
-        let text = '';
-        let mentions = [];
-
-        if (targetJid) {
-            const userTag = targetJid.split('@')[0];
-            mentions.push(targetJid);
-            text =
-`╭━━━〔 🌸 *YOU'RE WELCOME* 〕━━━┈⊷
-┃ 👤 *For:* @${userTag}
-┃
-┃ ${reply.replace(/\n/g, '\n┃ ')}
-┃
-┃ 💖 *Always happy to help you!*
-╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷
-🚀 *MR SAQIB MD*`;
-        } else {
-            text =
-`╭━━━〔 🌸 *MOST WELCOME* 〕━━━┈⊷
-┃ 👤 *Dear:* ${senderName}
-┃
-┃ ${reply.replace(/\n/g, '\n┃ ')}
-┃
-┃ 💖 *Always here for you!*
-╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷
-🚀 *MR SAQIB MD*`;
-        }
-
-        await sock.sendMessage(from, { text, mentions }, { quoted: msg });
-    } catch (e) {
-        console.error('[Thanks Command Error]:', e);
-        await sock.sendMessage(from, { text: `❌ Thanks error: ${e.message}` }, { quoted: msg }).catch(() => {});
-    }
+    return sendExpressionCard(sock, from, msg, 'thanks', args);
 }
 
 async function afternoonCommand(sock, from, msg, args = []) {
@@ -291,39 +256,11 @@ async function eveningCommand(sock, from, msg, args = []) {
 }
 
 async function iloveyouCommand(sock, from, msg, args = []) {
-    try {
-        await sock.sendMessage(from, { react: { text: '❤️', key: msg.key } }).catch(() => {});
-        const loveQuote = getRandom(LOVE_QUOTES);
-        const { targetJid, senderName } = getTargetInfo(sock, from, msg);
+    return sendExpressionCard(sock, from, msg, 'love', args);
+}
 
-        let text = '';
-        let mentions = [];
-
-        if (targetJid) {
-            const userTag = targetJid.split('@')[0];
-            mentions.push(targetJid);
-            text =
-`╭━━━〔 ❤️ *I LOVE YOU* ❤️ 〕━━━┈⊷
-┃ 👤 *To:* @${userTag}
-┃ 💌 *From:* ${senderName}
-┃
-┃ ${loveQuote.replace(/\n/g, '\n┃ ')}
-╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷
-🚀 *MR SAQIB MD*`;
-        } else {
-            text =
-`╭━━━〔 ❤️ *I LOVE YOU* ❤️ 〕━━━┈⊷
-┃ 👤 *Dear:* ${senderName}
-┃
-┃ ${loveQuote.replace(/\n/g, '\n┃ ')}
-╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷
-🚀 *MR SAQIB MD*`;
-        }
-
-        await sock.sendMessage(from, { text, mentions }, { quoted: msg });
-    } catch (e) {
-        await sock.sendMessage(from, { text: `❌ Love error: ${e.message}` }, { quoted: msg }).catch(() => {});
-    }
+async function sorryCommand(sock, from, msg, args = []) {
+    return sendExpressionCard(sock, from, msg, 'sorry', args);
 }
 
 async function hiCommand(sock, from, msg, args = []) {
@@ -350,25 +287,7 @@ async function hiCommand(sock, from, msg, args = []) {
 }
 
 async function sadgirlCommand(sock, from, msg, args = []) {
-    try {
-        await sock.sendMessage(from, { react: { text: '💔', key: msg.key } }).catch(() => {});
-        const sadQuote = getRandom(SAD_QUOTES);
-        const senderName = msg.pushName || 'Soul';
-
-        const text =
-`╭━━━〔 🥀 *SAD DIARIES / DUKH* 〕━━━┈⊷
-┃ 👤 *For:* ${senderName}
-┃
-┃ ${sadQuote.replace(/\n/g, '\n┃ ')}
-┃
-┃ 🌧️ *Be strong! Bad days don't last forever.*
-╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷
-🖤 *MR SAQIB MD*`;
-
-        await sock.sendMessage(from, { text }, { quoted: msg });
-    } catch (e) {
-        await sock.sendMessage(from, { text: `❌ Sad quote error: ${e.message}` }, { quoted: msg }).catch(() => {});
-    }
+    return sendExpressionCard(sock, from, msg, 'sorry', args);
 }
 
 async function mdCommand(sock, from, msg, args = []) {
@@ -424,6 +343,7 @@ module.exports = {
     afternoonCommand,
     eveningCommand,
     iloveyouCommand,
+    sorryCommand,
     hiCommand,
     sadgirlCommand,
     mdCommand,
