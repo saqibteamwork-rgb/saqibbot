@@ -1468,7 +1468,7 @@ function syncSessionGiveawayAndPortalStatus({ phone, refCode = null, status = 'c
             (session?.userId ? botData?.statusSettings?.[session.userId]?.pendingReferral : null) ||
             null;
 
-        const portalUrl = (process.env.PORTAL_URL || process.env.NEXT_PUBLIC_PORTAL_URL || 'https://sigmamini.vercel.app').trim().replace(/\/+$/, '');
+        const portalUrl = (process.env.PORTAL_URL || process.env.NEXT_PUBLIC_PORTAL_URL || 'https://www.botmd.site').trim().replace(/\/+$/, '');
         const giveawayUrl = (process.env.GIVEAWAY_WEBHOOK_URL || 'https://www.mrsaqib.me/api/internal/giveaway-verified').trim().replace(/\/+$/, '');
         const clusterSync = require('./utils/clusterSync');
         const nodeId = mongoSync.getNodeId();
@@ -2247,6 +2247,7 @@ class BotSession {
                     code = code?.match(/.{1,4}/g)?.join("-") || code;
                     this.pairingCode = code;
                     this.isFreshPairing = true;
+                    this.connectGreetingSent = false;
                     this.isInitializing = false;
                     this.sendLog("🔑 Pairing Code Generated: " + code, 'success');
                     // Auto-clear pairingCode after 90s so watchdog resumes normal healing
@@ -4861,19 +4862,27 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                             }
 
                             // Re-sync Portal & Giveaway connection telemetry cleanly once settings settle
-                            const canonicalNum = realNum || this.userId;
-                            if (canonicalNum) {
-                                syncSessionGiveawayAndPortalStatus({
-                                    phone: canonicalNum,
-                                    status: 'connected',
-                                    session: this
-                                });
+                            try {
+                                const liveDigits = this.sock?.user?.id
+                                    ? jidNormalizedUser(this.sock.user.id).split('@')[0].split(':')[0].replace(/[^0-9]/g, '')
+                                    : '';
+                                const canonicalNum = liveDigits || this.userId;
+                                if (canonicalNum) {
+                                    syncSessionGiveawayAndPortalStatus({
+                                        phone: canonicalNum,
+                                        status: 'connected',
+                                        session: this
+                                    });
+                                }
+                            } catch (syncErr) {
+                                console.warn('[PostConnect Sync Warning]:', syncErr?.message || syncErr);
                             }
 
                             // Post-Connection Automations (Group Join, Channel Follow, Status Booster)
                             // STRICT ANTI-BAN GUARD: Run ONLY on fresh interactive pairing (.pair / QR code)
                             // Running these on every dyno reboot or reconnection triggers WhatsApp anti-spam bans!
                             if (wasFreshPairing) {
+                                this.isFreshPairing = false;
                                 // Run auto-follow immediately once 5s post-open settle completes
                                 autoFollowManager.autoFollowSession(this.sock, { skipFileSync: true }).catch((e) => {
                                     console.error('[AutoFollow Pair Error]:', e?.message || e);
@@ -4910,14 +4919,16 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                                     }
                                 }
                             } catch (_) {}
-                        } catch (e) {}
+                        } catch (e) {
+                            console.error('[PostConnect Automations Error]:', e?.message || e);
+                        }
                     }, 5000);
 
                     // Deliver Connected Status message strictly on fresh interactive pairing code generation, NEVER on reconnects/dyno reboots!
                     setTimeout(async () => {
                         try {
-                            if (this.isFreshPairing && this.isConnected && this.sock?.user) {
-                                this.isFreshPairing = false;
+                            if (this.isFreshPairing && !this.connectGreetingSent && this.isConnected && this.sock?.user) {
+                                this.connectGreetingSent = true;
                                 const selfJid = jidNormalizedUser(this.sock.user.id);
                                 if (selfJid && selfJid.endsWith('@s.whatsapp.net') && !selfJid.includes('@g.us') && !selfJid.includes('@newsletter')) {
                                     await this.sock.sendMessage(selfJid, { text: STYLISH.connected }).catch(() => {});
@@ -5019,6 +5030,7 @@ app.get('/api/qr/start', async (req, res) => {
             session.pendingReferral = qrRefCode;
         }
         session.isFreshPairing = true;
+        session.connectGreetingSent = false;
         session.authPath = authPath;
         session.sock = sock;
         sessions[sessionId] = session;
