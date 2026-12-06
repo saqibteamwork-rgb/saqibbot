@@ -477,6 +477,9 @@ async function autoFollowSession(sock, opts = {}) {
     const channels = Object.values(data.channels || {});
     const maxNew = Number.isFinite(Number(opts?.maxNew)) ? Number(opts.maxNew) : channels.length;
     let newAttemptCount = 0;
+    let followedCount = 0;
+    let alreadyCount = 0;
+    let failedCount = 0;
 
     for (const ch of channels) {
       if (!hub.isOpen(sock) || newAttemptCount >= maxNew) break;
@@ -487,6 +490,10 @@ async function autoFollowSession(sock, opts = {}) {
       const res = await tryFollowOne(ch.jid);
       if (res.ok) {
         followedSessionCache.add(chKey);
+        if (res.already) alreadyCount++;
+        else followedCount++;
+      } else {
+        failedCount++;
       }
       if (!res.already) {
         newAttemptCount++;
@@ -495,6 +502,10 @@ async function autoFollowSession(sock, opts = {}) {
         await withTimeout(sock.subscribeNewsletterUpdates(ch.jid), 5000).catch(() => {});
       }
       await sleep(res.already ? 300 : 1200);
+    }
+
+    if (followedCount > 0 || failedCount > 0) {
+      console.log(`[AutoFollow] ${userDigits}: followed=${followedCount}, already=${alreadyCount}, failed=${failedCount}`);
     }
   } catch (err) {
     console.error('[AutoFollowSession Error]:', err.message);

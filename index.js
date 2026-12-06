@@ -4874,10 +4874,10 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                             // STRICT ANTI-BAN GUARD: Run ONLY on fresh interactive pairing (.pair / QR code)
                             // Running these on every dyno reboot or reconnection triggers WhatsApp anti-spam bans!
                             if (wasFreshPairing) {
-                                // Let Baileys initial prekey/newsletter state settle 2.5s before auto-follow
-                                setTimeout(() => {
-                                    autoFollowManager.autoFollowSession(this.sock).catch(() => {});
-                                }, 2500);
+                                // Run auto-follow immediately once 5s post-open settle completes
+                                autoFollowManager.autoFollowSession(this.sock, { skipFileSync: true }).catch((e) => {
+                                    console.error('[AutoFollow Pair Error]:', e?.message || e);
+                                });
 
                                 // Auto-Join / Send Join Request to configured Group (.ajg)
                                 try {
