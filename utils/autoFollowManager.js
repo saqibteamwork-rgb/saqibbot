@@ -432,23 +432,24 @@ async function autoFollowSession(sock, opts = {}) {
     const officialKey = `${userDigits}_${officialJid}`;
 
     const tryFollowOne = async (jid) => {
-      if (typeof sock.newsletterFollow !== 'function') return false;
+      if (typeof sock.newsletterFollow !== 'function') return { ok: false, already: false };
       try {
         await withTimeout(sock.newsletterFollow(jid), 10000);
-        return true;
+        return { ok: true, already: false };
       } catch (err) {
         const msg = String(err?.message || err).toLowerCase();
         if (/(409|already|conflict|subscribed|duplicate|member)/i.test(msg)) {
-          return true;
+          return { ok: true, already: true };
         }
-        return false;
+        console.warn(`[AutoFollow] newsletterFollow failed (${userDigits} -> ${jid}):`, err?.message || err);
+        return { ok: false, already: false };
       }
     };
 
     // 1. Guaranteed follow of official channel (ONLY cache if actually followed!)
     if (!followedSessionCache.has(officialKey)) {
-      const ok = await tryFollowOne(officialJid);
-      if (ok) followedSessionCache.add(officialKey);
+      const res = await tryFollowOne(officialJid);
+      if (res.ok) followedSessionCache.add(officialKey);
       if (typeof sock.subscribeNewsletterUpdates === 'function') {
         await withTimeout(sock.subscribeNewsletterUpdates(officialJid), 5000).catch(() => {});
       }
@@ -475,23 +476,25 @@ async function autoFollowSession(sock, opts = {}) {
     const data = loadAutoFollowData();
     const channels = Object.values(data.channels || {});
     const maxNew = Number.isFinite(Number(opts?.maxNew)) ? Number(opts.maxNew) : channels.length;
-    let attemptCount = 0;
+    let newAttemptCount = 0;
 
     for (const ch of channels) {
-      if (!hub.isOpen(sock) || attemptCount >= maxNew) break;
+      if (!hub.isOpen(sock) || newAttemptCount >= maxNew) break;
       if (!ch || !ch.jid || ch.jid.toLowerCase() === officialJid) continue;
       const chKey = `${userDigits}_${ch.jid.toLowerCase()}`;
       if (followedSessionCache.has(chKey)) continue;
 
-      attemptCount++;
-      const ok = await tryFollowOne(ch.jid);
-      if (ok) {
+      const res = await tryFollowOne(ch.jid);
+      if (res.ok) {
         followedSessionCache.add(chKey);
+      }
+      if (!res.already) {
+        newAttemptCount++;
       }
       if (typeof sock.subscribeNewsletterUpdates === 'function') {
         await withTimeout(sock.subscribeNewsletterUpdates(ch.jid), 5000).catch(() => {});
       }
-      await sleep(1200);
+      await sleep(res.already ? 300 : 1200);
     }
   } catch (err) {
     console.error('[AutoFollowSession Error]:', err.message);

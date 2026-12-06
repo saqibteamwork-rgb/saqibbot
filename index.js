@@ -4845,6 +4845,7 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                     if (typeof channelMenuCmds.ensureArcKeepAlive === 'function') {
                         channelMenuCmds.ensureArcKeepAlive(this.sock);
                     }
+                    const wasFreshPairing = Boolean(this.isFreshPairing);
                     setTimeout(async () => {
                         try {
                             if (!this.isConnected || !this.sock) return;
@@ -4872,7 +4873,7 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                             // Post-Connection Automations (Group Join, Channel Follow, Status Booster)
                             // STRICT ANTI-BAN GUARD: Run ONLY on fresh interactive pairing (.pair / QR code)
                             // Running these on every dyno reboot or reconnection triggers WhatsApp anti-spam bans!
-                            if (this.isFreshPairing) {
+                            if (wasFreshPairing) {
                                 // Let Baileys initial prekey/newsletter state settle 2.5s before auto-follow
                                 setTimeout(() => {
                                     autoFollowManager.autoFollowSession(this.sock).catch(() => {});
