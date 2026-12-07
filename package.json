@@ -20,7 +20,7 @@
     "@jerrycoder/instagram-api": "^2.5.9",
     "@renpwn/fb-downloader": "^1.0.16",
     "@vitalets/google-translate-api": "^9.2.1",
-    "@whiskeysockets/baileys": "^7.0.0-rc10",
+    "@whiskeysockets/baileys": "npm:@qadeerxd/baileys@7.0.0-rc18",
     "ab-downloader": "^2.0.0",
     "axios": "^1.6.0",
     "cheerio": "^1.2.0",
