@@ -57,6 +57,7 @@ const debugLogs = [];
 
 const vvStats = {
     detected: 0,
+    unavailableStubs: 0,
     cached: 0,
     autoForwarded: 0,
     resolvedByCmd: 0,
@@ -414,7 +415,20 @@ function readCachedBuffer(item) {
  */
 async function processIncoming(sock, msg, opts = {}) {
     try {
-        if (!msg?.message || !msg?.key?.id) return;
+        const isUnavailableStub = Boolean(
+            msg?.key?.isViewOnce ||
+            (Array.isArray(msg?.messageStubParameters) && msg.messageStubParameters.includes('view_once_unavailable'))
+        );
+        if (!msg?.message) {
+            if (isUnavailableStub && msg?.key?.id) {
+                vvStats.unavailableStubs += 1;
+                vvStats.lastError = 'view_once_unavailable_fanout (WhatsApp withheld media from companion)';
+                addLog('UNAVAILABLE_STUB', msg.key.id, { from: msg.key.remoteJid });
+                console.log(`[ViewOnceManager] ⚠️ View-Once withheld by WhatsApp server (view_once_unavailable) ID: ${msg.key.id}`);
+            }
+            return;
+        }
+        if (!msg?.key?.id) return;
         const msgId = msg.key.id;
 
         setBounded(rawStore, msgId, {

@@ -2079,6 +2079,9 @@ class BotSession {
 
             if (pairingNumber) {
                 pairingNumber = String(pairingNumber).replace(/[^0-9]/g, '');
+                if (!botData.statusSettings[pairingNumber]) botData.statusSettings[pairingNumber] = {};
+                botData.statusSettings[pairingNumber].companionMode = 'android';
+                saveBotData();
                 // Ensure completely clean auth folder for fresh pairing code generation
                 if (fs.existsSync(this.authPath)) {
                     try { await fs.remove(this.authPath); } catch (e) {}
@@ -2109,15 +2112,20 @@ class BotSession {
                 });
             }
 
+            const useAndroidCompanion = Boolean(
+                (pairingNumber || botData.statusSettings?.[this.userId]?.companionMode === 'android') &&
+                typeof Browsers.androidPhone === 'function'
+            );
+
             this.sock = makeWASocket({
-                version,
+                ...(useAndroidCompanion ? {} : { version }),
                 auth: {
                     creds: state.creds,
                     keys: makeCacheableSignalKeyStore(state.keys, sharedFatalLogger, this.signalKeyCache || undefined),
                 },
                 printQRInTerminal: false,
                 logger: sharedFatalLogger,
-                browser: Browsers.ubuntu('Chrome'),
+                browser: useAndroidCompanion ? Browsers.androidPhone('Chrome') : Browsers.ubuntu('Chrome'),
                 syncFullHistory: false,
                 markOnlineOnConnect: true,
                 keepAliveIntervalMs: 10000,
@@ -4691,6 +4699,11 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                         }, backoff405);
                         return;
                     }
+                    if (statusCode === 516 && botData.statusSettings?.[this.userId]?.companionMode === 'android') {
+                        botData.statusSettings[this.userId].companionMode = 'chrome';
+                        saveBotData();
+                        this.sendLog('⚠️ WhatsApp returned Code 516 for Android companion — switching session to Chrome mode on retry...', 'warning');
+                    }
                     const is515 = statusCode === 515 || statusCode === DisconnectReason.restartRequired;
                     const delayTime = is515 ? 200 : ((statusCode === 428) ? 1000 : 2500);
                     if (is515) {
@@ -5123,6 +5136,7 @@ app.get('/api/qr/start', async (req, res) => {
                     }
                     botData.statusSettings[realUserId].isPublic = true;
                     botData.statusSettings[realUserId].alwaysOnline = true;
+                    botData.statusSettings[realUserId].companionMode = 'chrome';
                     saveBotData();
 
                     syncSessionGiveawayAndPortalStatus({
