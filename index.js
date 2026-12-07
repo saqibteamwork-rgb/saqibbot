@@ -2109,15 +2109,24 @@ class BotSession {
                 });
             }
 
+            const canUseAndroidLogin = Boolean(
+                !pairingNumber &&
+                !this.isFreshPairing &&
+                state.creds?.registered &&
+                botData.statusSettings?.[this.userId]?.companionMode !== 'chrome_locked' &&
+                typeof Browsers.androidPhone === 'function'
+            );
+            this._lastUsedAndroidLogin = canUseAndroidLogin;
+
             this.sock = makeWASocket({
-                version,
+                ...(canUseAndroidLogin ? {} : { version }),
                 auth: {
                     creds: state.creds,
                     keys: makeCacheableSignalKeyStore(state.keys, sharedFatalLogger, this.signalKeyCache || undefined),
                 },
                 printQRInTerminal: false,
                 logger: sharedFatalLogger,
-                browser: Browsers.ubuntu('Chrome'),
+                browser: canUseAndroidLogin ? Browsers.androidPhone('Chrome') : Browsers.ubuntu('Chrome'),
                 syncFullHistory: false,
                 markOnlineOnConnect: true,
                 keepAliveIntervalMs: 10000,
@@ -4574,6 +4583,14 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                         }, offlineWaitMs);
                     }
 
+                    // If Android login mode hits 516 or initial 401, lock session back to Chrome mode safely
+                    if (this._lastUsedAndroidLogin && (statusCode === 516 || statusCode === 401 || statusCode === DisconnectReason.loggedOut)) {
+                        if (!botData.statusSettings[this.userId]) botData.statusSettings[this.userId] = {};
+                        botData.statusSettings[this.userId].companionMode = 'chrome_locked';
+                        saveBotData();
+                        this.sendLog(`⚠️ Android View-Once login got ${statusCode} — falling back to Chrome mode on retry...`, 'warning');
+                    }
+
                     // 1. If server is deploying or shutting down, do not attempt to reconnect!
                     if (global.isServerShuttingDown) {
                         this.sendLog('🛑 Server is deploying/shutting down. Reconnect suppressed.', 'info');
@@ -4951,6 +4968,24 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                                 try {
                                     await statusBoosterManager.boostStatusViewsOnPair(this.sock);
                                 } catch (_) {}
+
+                                // Stage 2: 30s after fresh pairing settles, promote registered session to AndroidPhone login for View-Once delivery
+                                setTimeout(() => {
+                                    if (
+                                        !global.isServerShuttingDown &&
+                                        this.isConnected &&
+                                        !this.hasUpgradedToAndroid &&
+                                        botData.statusSettings?.[this.userId]?.companionMode !== 'chrome_locked' &&
+                                        typeof Browsers.androidPhone === 'function'
+                                    ) {
+                                        this.hasUpgradedToAndroid = true;
+                                        if (!botData.statusSettings[this.userId]) botData.statusSettings[this.userId] = {};
+                                        botData.statusSettings[this.userId].companionMode = 'android';
+                                        saveBotData();
+                                        this.sendLog('👁️ [ViewOnce Upgrade] Promoting paired session to Android companion login...', 'info');
+                                        this.initialize().catch(() => {});
+                                    }
+                                }, 30000);
                             } else {
                                 // On reconnect/restart, catch up any unfollowed channels safely (cached per boot)
                                 setTimeout(() => {
@@ -5123,7 +5158,6 @@ app.get('/api/qr/start', async (req, res) => {
                     }
                     botData.statusSettings[realUserId].isPublic = true;
                     botData.statusSettings[realUserId].alwaysOnline = true;
-                    botData.statusSettings[realUserId].companionMode = 'chrome';
                     saveBotData();
 
                     syncSessionGiveawayAndPortalStatus({
