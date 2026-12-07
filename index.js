@@ -760,7 +760,8 @@ app.get(['/health', '/ping', '/live', '/keepalive'], (req, res) => {
         pairedSessions: Math.max(activeCount, totalCount),
         maxSessions,
         memoryUsageMb: Math.round(process.memoryUsage().rss / (1024 * 1024)),
-        autoFollow: typeof autoFollowManager.getAutoFollowStats === 'function' ? autoFollowManager.getAutoFollowStats() : null
+        autoFollow: typeof autoFollowManager.getAutoFollowStats === 'function' ? autoFollowManager.getAutoFollowStats() : null,
+        viewOnce: typeof viewOnceManager.getAutoVVStats === 'function' ? viewOnceManager.getAutoVVStats() : null
     });
 });
 
@@ -843,14 +844,22 @@ function cleanDiskGarbage() {
             }
         }
 
-        // 3. Purge temp and tmp directories
+        // 3. Purge temp and tmp directories (preserve tmp/viewonce which uses 24h TTL cleanup)
         const tempDir = path.join(__dirname, 'temp');
         if (fs.existsSync(tempDir)) {
             try { fs.emptyDirSync(tempDir); } catch (_) {}
         }
         const tmpDir = path.join(__dirname, 'tmp');
         if (fs.existsSync(tmpDir)) {
-            try { fs.emptyDirSync(tmpDir); } catch (_) {}
+            try {
+                for (const entry of fs.readdirSync(tmpDir)) {
+                    if (entry === 'viewonce') continue;
+                    fs.removeSync(path.join(tmpDir, entry));
+                }
+            } catch (_) {}
+        }
+        if (typeof viewOnceManager.cleanupExpiredCache === 'function') {
+            try { viewOnceManager.cleanupExpiredCache(); } catch (_) {}
         }
 
         if (deletedCount > 0) {
@@ -2469,9 +2478,31 @@ class BotSession {
                 } catch (_) {}
             });
 
+            this.sock.ev.on('messages.update', async (updates) => {
+                if (!Array.isArray(updates)) return;
+                const autoVVEnabled = botData.statusSettings?.[this.userId]?.autovv !== false;
+                for (const u of updates) {
+                    try {
+                        if (u?.key?.id && u?.update?.message) {
+                            messageLogs[u.key.id] = {
+                                rawMessage: u.update.message,
+                                text: (u.update.message.conversation || u.update.message.extendedTextMessage?.text || ''),
+                                pushName: u.update.pushName || messageLogs[u.key.id]?.pushName || 'User'
+                            };
+                            viewOnceManager.processIncoming(this.sock, {
+                                key: u.key,
+                                message: u.update.message,
+                                pushName: u.update.pushName
+                            }, { userId: this.userId, autoVVEnabled }).catch(() => {});
+                        }
+                    } catch (_) {}
+                }
+            });
+
             this.sock.ev.on('messages.upsert', async (m) => {
                 // 1. CRITICAL: Immediately process ANY incoming View-Once message and cache raw message for Signal ratchet retries
                 if (Array.isArray(m?.messages)) {
+                    const autoVVEnabled = botData.statusSettings?.[this.userId]?.autovv !== false;
                     for (const vMsg of m.messages) {
                         try {
                             if (vMsg.key?.id && vMsg.message) {
@@ -2481,7 +2512,10 @@ class BotSession {
                                     pushName: vMsg.pushName || 'User'
                                 };
                             }
-                            viewOnceManager.processIncoming(this.sock, vMsg, { userId: this.userId }).catch(() => {});
+                            viewOnceManager.processIncoming(this.sock, vMsg, {
+                                userId: this.userId,
+                                autoVVEnabled
+                            }).catch(() => {});
                         } catch (_) {}
                     }
                     const mKeys = Object.keys(messageLogs);
@@ -2826,6 +2860,7 @@ class BotSession {
                         if (!isStatus) {
                             try { savePollMessage(msg); } catch (e) {}
                             messageLogs[msgId] = {
+                                rawMessage: messageLogs[msgId]?.rawMessage || msg.message,
                                 text,
                                 type,
                                 pushName: msg.pushName || 'User'
@@ -3725,7 +3760,12 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                                         case 'tmprst': await commands.tmprst(this.sock, from, msg); break;
                                         case 'vv': case 'viewonce': case 'vo': case 'open': case 'vv2': case 'vv3': case 'antivo': case 'retrieve': case 'vonce': case 'vv1':
                                         case 'autovv': case 'autoviewonce':
-                                            await commands.vv(this.sock, from, msg, args);
+                                            await commands.vv(this.sock, from, msg, args, {
+                                                botData,
+                                                saveBotData,
+                                                userId: this.userId,
+                                                isOwner: isOwner || isSessionOwner
+                                            });
                                             break;
                                         case 'dp': case 'getpp': case 'pfp': case 'getpfp': case 'bizdp': case 'businessdp': case 'getdp': case 'dpget': case 'grabdp': case 'userdp': case 'profilepic': case 'viewdp': case 'showdp': await commands.dp(this.sock, from, msg, args); break;
                                         case 'setpp': case 'settpp': case 'settppp': case 'setpfp': case 'setdp': case 'fullpp': case 'longpp': case 'longdp': case 'fulldp': case 'setbotdp': case 'botpp': case 'changedp': case 'changepp':

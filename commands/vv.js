@@ -1,133 +1,163 @@
-'use strict';
+const { getContentType } = require('@whiskeysockets/baileys');
+const {
+    resolveMedia,
+    unwrapMessage,
+    isAutoVVEnabled,
+    setAutoVV
+} = require('../utils/viewOnceManager');
 
-const { resolveMedia, isAutoVVEnabled, setAutoVV } = require('../utils/viewOnceManager');
+function getSessionAutoVV(sessionCtx) {
+    if (sessionCtx?.userId && sessionCtx?.botData?.statusSettings) {
+        return sessionCtx.botData.statusSettings[sessionCtx.userId]?.autovv !== false;
+    }
+    return isAutoVVEnabled();
+}
+
+function setSessionAutoVV(sessionCtx, enabled) {
+    const boolVal = Boolean(enabled);
+    if (sessionCtx?.userId && sessionCtx?.botData) {
+        if (!sessionCtx.botData.statusSettings) sessionCtx.botData.statusSettings = {};
+        if (!sessionCtx.botData.statusSettings[sessionCtx.userId]) {
+            sessionCtx.botData.statusSettings[sessionCtx.userId] = {};
+        }
+        sessionCtx.botData.statusSettings[sessionCtx.userId].autovv = boolVal;
+        if (typeof sessionCtx.saveBotData === 'function') {
+            sessionCtx.saveBotData();
+        }
+        return true;
+    }
+    setAutoVV(boolVal);
+    return true;
+}
+
+function extractContextInfo(cur) {
+    if (!cur || typeof cur !== 'object') return null;
+    const msgType = getContentType(cur);
+    if (msgType && cur[msgType]?.contextInfo) {
+        return cur[msgType].contextInfo;
+    }
+    return (
+        cur.extendedTextMessage?.contextInfo ||
+        cur.imageMessage?.contextInfo ||
+        cur.videoMessage?.contextInfo ||
+        cur.audioMessage?.contextInfo ||
+        cur.documentMessage?.contextInfo ||
+        cur.buttonsResponseMessage?.contextInfo ||
+        null
+    );
+}
 
 /**
- * .vv command handler with 3-Layer Fallback Architecture
- * Layer 1: In-memory/disk buffer pre-cached at arrival
- * Layer 2: Raw message unstripped directPath from in-memory store
- * Layer 3: Quoted message unwrap fallback
+ * View-Once (.vv / .autovv) command handler:
+ * - `.autovv on|off|status` toggles per-session instant capture to owner's "You" self-chat
+ * - `.vv` (reply to View-Once) recovers from RAM/disk cache, raw pre-arrival cache, or quoted download
  */
-async function vvCommand(sock, from, msg, args = []) {
+async function vvCommand(sock, from, msg, args = [], sessionCtx = {}) {
     try {
-        const sub = (args[0] || '').toLowerCase();
+        const subCmd = (args[0] || '').toLowerCase().trim();
+        const { cur } = unwrapMessage(msg?.message);
+        const rawText = (
+            cur?.conversation ||
+            cur?.extendedTextMessage?.text ||
+            cur?.imageMessage?.caption ||
+            cur?.videoMessage?.caption ||
+            ''
+        ).trim().toLowerCase();
+        const isAutoVvTrigger = /^\.?auto(vv|viewonce)\b/.test(rawText);
 
-        // 1. Check if user is checking or toggling Auto-VV
-        if (sub === 'on' || sub === 'off' || sub === 'status') {
-            if (sub === 'on') {
-                setAutoVV(true);
+        if (subCmd === 'on' || subCmd === 'enable' || subCmd === 'true') {
+            if (sessionCtx?.isOwner === false) {
                 return await sock.sendMessage(from, {
-                    text: "╭━━━〔 🔓 *AUTO VIEW-ONCE: ENABLED* 〕━━━┈⊷\n" +
-                          "┃ ✅ All incoming View-Once media will now\n" +
-                          "┃    automatically be sent directly to your\n" +
-                          "┃    *personal \"You\" (Message Yourself) chat*!\n" +
-                          "┃\n" +
-                          "┃ ⚡ *No need to reply with .vv anymore!*\n" +
-                          "╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷\n" +
-                          "> *_ᴘᴏᴡᴇʀᴇᴅ ʙʏ ᴍʀ sᴀǫɪʙ ᴍᴅ_*"
-                }, { quoted: msg });
-            } else if (sub === 'off') {
-                setAutoVV(false);
-                return await sock.sendMessage(from, {
-                    text: "╭━━━〔 🔒 *AUTO VIEW-ONCE: DISABLED* 〕━━━┈⊷\n" +
-                          "┃ ❌ Automatic forwarding disabled.\n" +
-                          "┃ 💡 View-Once media will still be cached quietly;\n" +
-                          "┃    you can recover any of them by replying `.vv`.\n" +
-                          "╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷\n" +
-                          "> *_ᴘᴏᴡᴇʀᴇᴅ ʙʏ ᴍʀ sᴀǫɪʙ ᴍᴅ_*"
-                }, { quoted: msg });
-            } else {
-                const status = isAutoVVEnabled() ? '✅ ENABLED' : '❌ DISABLED';
-                return await sock.sendMessage(from, {
-                    text: `📊 *Auto View-Once Status:* ${status}\n\nUse \`.autovv on\` or \`.autovv off\` to toggle.`
+                    text: '⛔ Only the bot owner can change `.autovv` settings.'
                 }, { quoted: msg });
             }
+            setSessionAutoVV(sessionCtx, true);
+            return await sock.sendMessage(from, {
+                text: '✅ *Auto View-Once (Auto-VV) ENABLED!*\n\nEvery incoming View-Once photo, video, voice note, or document will now be captured instantly and saved in your personal *"You"* Self-Chat.'
+            }, { quoted: msg });
         }
 
-        // 2. Extract Quoted context, stanzaId & participant
-        let cur = msg?.message;
-        for (let i = 0; i < 6 && cur; i++) {
-            if (cur.ephemeralMessage?.message) { cur = cur.ephemeralMessage.message; continue; }
-            if (cur.viewOnceMessage?.message) { cur = cur.viewOnceMessage.message; continue; }
-            if (cur.viewOnceMessageV2?.message) { cur = cur.viewOnceMessageV2.message; continue; }
-            if (cur.viewOnceMessageV2Extension?.message) { cur = cur.viewOnceMessageV2Extension.message; continue; }
-            if (cur.documentWithCaptionMessage?.message) { cur = cur.documentWithCaptionMessage.message; continue; }
-            break;
+        if (subCmd === 'off' || subCmd === 'disable' || subCmd === 'false') {
+            if (sessionCtx?.isOwner === false) {
+                return await sock.sendMessage(from, {
+                    text: '⛔ Only the bot owner can change `.autovv` settings.'
+                }, { quoted: msg });
+            }
+            setSessionAutoVV(sessionCtx, false);
+            return await sock.sendMessage(from, {
+                text: '⚠️ *Auto View-Once (Auto-VV) DISABLED!*\n\nView-Once messages are still cached temporarily so you can reply with `.vv` manually.'
+            }, { quoted: msg });
         }
 
-        const msgType = Object.keys(cur || {})[0];
-        const contextInfo = cur?.[msgType]?.contextInfo || cur?.extendedTextMessage?.contextInfo || cur?.contextInfo;
+        if (subCmd === 'status' || subCmd === 'info' || (isAutoVvTrigger && !subCmd)) {
+            const enabled = getSessionAutoVV(sessionCtx);
+            const status = enabled ? '✅ ENABLED' : '❌ DISABLED';
+            return await sock.sendMessage(from, {
+                text: `📊 *Auto View-Once Status:* ${status}\n\n• \`.autovv on\` — Auto-save every incoming View-Once to your *"You"* chat\n• \`.autovv off\` — Disable auto-forward (manual \`.vv\` still works)\n• Reply to any View-Once with \`.vv\` to unlock it here`
+            }, { quoted: msg });
+        }
 
+        const contextInfo = extractContextInfo(cur);
         const stanzaId = contextInfo?.stanzaId;
         const quoted = contextInfo?.quotedMessage;
         const participant = contextInfo?.participant;
 
         if (!quoted && !stanzaId) {
             return await sock.sendMessage(from, {
-                text: "❌ Please *reply* to a View-Once message with `.vv`.\n\n" +
-                      "💡 *Tip:* Use `.autovv on` to receive every View-Once automatically in your 'You' chat!"
+                text: '❌ *Please reply to a View-Once photo, video, or voice note with `.vv`!*\n\n💡 *Tip:* Use `.autovv on` to capture every View-Once automatically in your *"You"* chat.'
             }, { quoted: msg });
         }
 
-        // Loading reactions
-        const loadEmojis = ['⏳', '🔓', '👁️'];
-        for (const emoji of loadEmojis) {
-            await sock.sendMessage(from, { react: { text: emoji, key: msg.key } }).catch(() => {});
-        }
+        await sock.sendMessage(from, { react: { text: '🔍', key: msg.key } }).catch(() => {});
 
-        // 3. Multi-Layer Resolution (Layer 1 Pre-Cache -> Layer 2 Multi-Source Unwrapped Engine)
         const resolved = await resolveMedia({
             quoted,
             stanzaId,
             from,
             sock,
             participant,
-            rawQuotedMessage: contextInfo?.quotedMessage
+            rawQuotedMessage: quoted
         });
 
-        if (!resolved || !resolved.buffer || resolved.buffer.length === 0) {
+        if (!resolved || !resolved.buffer) {
             return await sock.sendMessage(from, {
-                text: "❌ *Could not retrieve View-Once media.*\n\n" +
-                      "💡 *Technical Reasons:*\n" +
-                      "1. WhatsApp client stripped the media path from the quoted reply.\n" +
-                      "2. This message was sent before the bot was online/connected.\n" +
-                      "3. The temporary media token expired on WhatsApp servers.\n\n" +
-                      "✨ *Permanent Fix:* Turn on `.autovv on` so all future View-Once messages are cached and sent automatically to your 'You' chat the moment they arrive!"
+                text: '❌ *Could not retrieve View-Once media!*\n\nThis usually happens if the bot restarted after that message arrived and WhatsApp expired its media key.\n\n✨ *Tip:* Keep `.autovv on` enabled so every incoming View-Once is captured & saved to your *"You"* chat the instant it arrives!'
             }, { quoted: msg });
         }
 
-        const { buffer, mediaType, mimetype, layer, ptt } = resolved;
-        const layerText = layer === 1 ? '⚡ Layer 1 (Instant Pre-Cache)' : '🛡️ Layer 2 (Unwrapped Media Stream)';
-        const caption = resolved.caption
-            ? `${resolved.caption}\n\n> *_ᴘᴏᴡᴇʀᴇᴅ ʙʏ ᴍʀ sᴀǫɪʙ ᴍᴅ_*\n> 🔒 _Recovered via ${layerText}_`
-            : `> *_ᴘᴏᴡᴇʀᴇᴅ ʙʏ ᴍʀ sᴀǫɪʙ ᴍᴅ_*\n> 🔒 _Recovered via ${layerText}_`;
-
-        const contextInfoForward = {
-            forwardingScore: 999,
-            isForwarded: true,
-            forwardedNewsletterMessageInfo: {
-                newsletterJid: '120363431913895899@newsletter',
-                newsletterName: 'Mr SAQIB',
-                serverMessageId: 1
-            }
-        };
+        const { buffer, mediaType, mimetype, caption, ptt, fileName, source } = resolved;
+        const capLines = ['🔓 *View-Once Unlocked*'];
+        if (caption) capLines.push('', caption);
+        if (source === 'cache_ram' || source === 'cache_disk') {
+            capLines.push('', '_Recovered from View-Once Cache_');
+        }
+        const finalCaption = capLines.join('\n');
 
         if (mediaType === 'image') {
-            await sock.sendMessage(from, { image: buffer, caption, contextInfo: contextInfoForward }, { quoted: msg });
+            await sock.sendMessage(from, { image: buffer, caption: finalCaption }, { quoted: msg });
         } else if (mediaType === 'video') {
-            await sock.sendMessage(from, { video: buffer, caption, contextInfo: contextInfoForward }, { quoted: msg });
+            await sock.sendMessage(from, { video: buffer, caption: finalCaption }, { quoted: msg });
         } else if (mediaType === 'audio') {
             await sock.sendMessage(from, {
                 audio: buffer,
-                mimetype: mimetype || 'audio/ogg; codecs=opus',
-                ptt: !!ptt,
-                contextInfo: contextInfoForward
+                mimetype: mimetype || 'audio/mp4',
+                ptt: Boolean(ptt)
+            }, { quoted: msg });
+        } else {
+            await sock.sendMessage(from, {
+                document: buffer,
+                mimetype: mimetype || 'application/octet-stream',
+                fileName: fileName || `viewonce_${Date.now()}.bin`,
+                caption: finalCaption
             }, { quoted: msg });
         }
 
+        await sock.sendMessage(from, { react: { text: '🔓', key: msg.key } }).catch(() => {});
     } catch (err) {
-        console.error('[vv] Unexpected error:', err);
-        await sock.sendMessage(from, { text: `❌ Unexpected error in .vv: ${err.message}` }, { quoted: msg }).catch(() => {});
+        console.error('[vvCommand Error]:', err.message);
+        await sock.sendMessage(from, {
+            text: `❌ Error retrieving View-Once: ${err.message}`
+        }, { quoted: msg }).catch(() => {});
     }
 }
 
