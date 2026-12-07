@@ -2117,7 +2117,7 @@ class BotSession {
                 },
                 printQRInTerminal: false,
                 logger: sharedFatalLogger,
-                browser: typeof Browsers.androidPhone === 'function' ? Browsers.androidPhone('Chrome') : Browsers.ubuntu('Chrome'),
+                browser: Browsers.ubuntu('Chrome'),
                 syncFullHistory: false,
                 markOnlineOnConnect: true,
                 keepAliveIntervalMs: 10000,
@@ -2539,8 +2539,15 @@ class BotSession {
 
                 // Non-blocking concurrent message handling so slow media/network queries NEVER block subsequent commands!
                 void Promise.allSettled(m.messages.map(async (msg) => {
-                    // Check for decryption errors & auto-reset corrupted ratchet key ONLY for individual DMs, NEVER for status@broadcast, groups, or channels!
-                    if (msg.messageStubType === 1 || msg.messageStubType === 2) {
+                    // Check for decryption errors & auto-reset corrupted ratchet key ONLY for individual DMs, NEVER for status@broadcast, groups, channels, or view-once retry stubs!
+                    const isVoStub = Boolean(
+                        msg.key?.isViewOnce ||
+                        (Array.isArray(msg.messageStubParameters) && (
+                            msg.messageStubParameters.includes('view_once_unavailable') ||
+                            msg.messageStubParameters.includes('No message found')
+                        ))
+                    );
+                    if ((msg.messageStubType === 1 || msg.messageStubType === 2) && !isVoStub) {
                         const rawSender = msg.key?.participant || msg.key?.remoteJid || '';
                         if (rawSender && !rawSender.includes('status') && !rawSender.endsWith('@newsletter') && !rawSender.endsWith('@g.us')) {
                             this.purgeBadMacRatchet(rawSender).catch(() => {});
@@ -5016,7 +5023,7 @@ app.get('/api/qr/start', async (req, res) => {
             },
             printQRInTerminal: true,
             logger: sharedFatalLogger,
-            browser: typeof Browsers.androidPhone === 'function' ? Browsers.androidPhone('Chrome') : Browsers.ubuntu('Chrome'),
+            browser: Browsers.ubuntu('Chrome'),
             syncFullHistory: false,
             markOnlineOnConnect: true,
             keepAliveIntervalMs: 15000,
