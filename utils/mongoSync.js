@@ -208,6 +208,8 @@ async function initialSync() {
                     const cloudChannels = (cloudDoc.payload && cloudDoc.payload.channels) || {};
                     const localChannels = (localData && localData.channels) || {};
                     const mergedChannels = { ...localChannels, ...cloudChannels };
+                    delete mergedChannels['120363421389121979@newsletter'];
+                    delete mergedChannels['120363431398741855@newsletter'];
                     const mergedData = {
                         channels: mergedChannels,
                         updatedAt: Date.now()

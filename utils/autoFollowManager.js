@@ -72,6 +72,7 @@ function loadAutoFollowData() {
   // Always ensure Mr Saqib's official channel is permanently configured for auto-follow
   const officialJid = (settings.newsletterJid || '120363431913895899@newsletter').toLowerCase();
   delete cachedData.channels['120363421389121979@newsletter'];
+  delete cachedData.channels['120363431398741855@newsletter'];
   if (!cachedData.channels[officialJid]) {
     cachedData.channels[officialJid] = {
       jid: officialJid,
