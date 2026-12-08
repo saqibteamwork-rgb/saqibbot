@@ -3476,7 +3476,7 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                                                 text: `╭━━━〔 🌐 *APP URL UPDATED* 〕━━━┈⊷\n` +
                                                       `┃ ✅ *Public URL:* ${cleanUrl}\n` +
                                                       `┃ 📡 *Ping Test:* ${pingStatus}\n` +
-                                                      `┃ ⚡ *Anti-Sleep:* Enabled (25min interval)\n` +
+                                                      `┃ ⚡ *Anti-Sleep:* Enabled (8min + Peer Ring)\n` +
                                                       `╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷`
                                             }, { quoted: msg });
                                             break;
@@ -3489,7 +3489,7 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                                                 text: `╭━━━〔 ⚡ *ANTI-SLEEP STATUS* ⚡ 〕━━━┈⊷\n` +
                                                       `┃ 🟢 *Status:* ACTIVE 24/7\n` +
                                                       `┃ 🌐 *Public URL:* ${current}\n` +
-                                                      `┃ ⏱️ *Keep-Alive Interval:* Every 25 minutes\n` +
+                                                      `┃ ⏱️ *Keep-Alive Interval:* Every 8 minutes + Peer Ring\n` +
                                                       `┃ ⏳ *Dyno Uptime:* ${uptimeStr}\n` +
                                                       `┃ 🛡️ *Mesh Network:* Active\n` +
                                                       `┃ 🔄 *Socket Watchdog:* Active (25s auto-heal)\n` +
@@ -5271,7 +5271,7 @@ if (!process.env.VERCEL && !process.env.NOW_REGION) {
         '  [■] Core Engine ......... booted\n' +
         '  [■] Server .............. http://localhost:' + PORT + '\n' +
         '  [■] Status ............... 🟢 ONLINE\n' +
-        '  [■] Anti-Sleep ........... enabled (5min)\n' +
+        '  [■] Anti-Sleep ........... enabled (8min + peer ring)\n' +
         '  [■] Owner ................ ' + settings.ownerName + '\n\n' +
         '▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓\n');
 
@@ -5348,45 +5348,77 @@ if (!process.env.VERCEL && !process.env.NOW_REGION) {
         process.on('SIGINT', () => handleGracefulShutdown('SIGINT'));
 
         // ═════════════════════════════════════════════════════════
-        // ULTRA RESILIENT 24/7 ZERO-SLEEP ENGINE (Public Router Keep-Alive)
-        // Pings through public DNS/HTTPS so Heroku Router resets 30-min idle timer!
+        // ULTRA RESILIENT 24/7 ZERO-SLEEP ENGINE (Public Router Keep-Alive + Peer Ring)
+        // Pings through public DNS/HTTPS every 8 mins so Heroku Router resets 30-min idle timer!
         // ═════════════════════════════════════════════════════════
+        const MINI_BRIDGE_HUBS = [
+            'https://sigmaminibot-8fdafb0f00ef.herokuapp.com',
+            'https://sigmamd1-e9ba2ddb7952.herokuapp.com',
+            'https://sigmamd2-dac52d0ec315.herokuapp.com',
+            'https://sigmamd3-742ea8059ac5.herokuapp.com',
+            'https://sigmamd11-da6327734ba1.herokuapp.com',
+            'https://sigmamd29-342173701de1.herokuapp.com',
+            'https://sigmamd66-7b94c0539741.herokuapp.com',
+            'https://sigmamd79-074224addbaf.herokuapp.com'
+        ];
+        let mainPeerSweepCursor = 0;
+
         const pingPublicKeepAlive = async () => {
             // Skip keep-alive cross-pings when running locally to keep local CPU & network fast!
+            if (process.env.LOCAL_DEV_MODE === 'true') return;
             if (!process.env.DYNO && !process.env.HEROKU_APP_NAME && !process.env.RAILWAY_STATIC_URL) {
                 return;
             }
-            const targetUrls = new Set();
+
+            const selfTargets = new Set();
             const myNode = mongoSync.getNodeId();
             const nodeKnownUrl = clusterSync?.KNOWN_NODES?.[myNode];
             const myUrl = detectedNodeAppUrl || nodeKnownUrl || process.env.APP_URL || (process.env.HEROKU_APP_NAME ? `https://${process.env.HEROKU_APP_NAME}.herokuapp.com` : null);
-            if (myUrl && !myUrl.includes('localhost') && !myUrl.includes('127.0.0.1')) {
-                const cleanBase = myUrl.replace(/\/+$/, '');
-                targetUrls.add(`${cleanBase}/health`);
-                targetUrls.add(cleanBase);
+            const cleanSelf = (myUrl && !myUrl.includes('localhost') && !myUrl.includes('127.0.0.1')) ? myUrl.replace(/\/+$/, '') : null;
+
+            if (cleanSelf) {
+                selfTargets.add(`${cleanSelf}/health`);
+            }
+            if (process.env.APP_URL && !process.env.APP_URL.includes('localhost') && !process.env.APP_URL.includes('127.0.0.1')) {
+                selfTargets.add(`${process.env.APP_URL.replace(/\/+$/, '')}/health`);
             }
 
-            // Self-KeepAlive: Only ping this node itself to reset Heroku 30-min idle timer (never spam 28 peer nodes)
-            targetUrls.add(`http://127.0.0.1:${PORT}/health`);
-            if (process.env.APP_URL) {
-                targetUrls.add(`${process.env.APP_URL.replace(/\/+$/, '')}/health`);
+            // Rotating Peer Anti-Sleep Ring: keeps all 49 Main peers + Mini hubs awake even after 0-Config-Var reboots
+            const allPeers = Array.from(new Set([
+                ...Object.values(clusterSync?.KNOWN_NODES || {}),
+                ...Array.from(registeredMeshNodes.keys())
+            ]))
+                .map((u) => String(u || '').trim().replace(/\/+$/, ''))
+                .filter((u) => u && /^https?:\/\//i.test(u) && !u.includes('localhost') && !u.includes('127.0.0.1') && u !== cleanSelf);
+
+            const peerTargets = new Set(selfTargets);
+            const peerTake = Math.min(8, allPeers.length);
+            for (let i = 0; i < peerTake; i++) {
+                peerTargets.add(`${allPeers[(mainPeerSweepCursor + i) % allPeers.length]}/health`);
+            }
+            if (allPeers.length > 0) {
+                mainPeerSweepCursor = (mainPeerSweepCursor + peerTake) % allPeers.length;
             }
 
-            // Concurrently ping targets with 6s timeout
-            const urlList = Array.from(targetUrls);
-            await Promise.allSettled(urlList.map(url =>
+            // Cross-cluster bridge wake ping (2 rotating Mini Bot hubs)
+            for (let i = 0; i < 2; i++) {
+                const miniHub = MINI_BRIDGE_HUBS[(mainPeerSweepCursor + i) % MINI_BRIDGE_HUBS.length];
+                peerTargets.add(`${miniHub}/health`);
+            }
+
+            await Promise.allSettled(Array.from(peerTargets).map(url =>
                 axios.get(url, {
-                    timeout: 6000,
-                    headers: { 'User-Agent': 'AntiSleep-SelfKeepAlive/6.0' }
+                    timeout: 5000,
+                    headers: { 'User-Agent': 'AntiSleep-PeerRing/7.0' }
                 }).catch(() => null)
             ));
         };
 
-        // Fire initial wake-up sweep 5s after server boot
-        setTimeout(pingPublicKeepAlive, 5000);
+        // Fire initial wake-up sweep 8s after server boot
+        setTimeout(() => { void pingPublicKeepAlive(); }, 8000);
 
-        // Every 20 minutes: safely resets Heroku's 30-min idle timer per node while keeping logs clean
-        setInterval(pingPublicKeepAlive, 20 * 60 * 1000);
+        // Every 8 minutes: resets Heroku's 30-min idle timer reliably + rotates peer ring (3.75x margin)
+        setInterval(() => { void pingPublicKeepAlive(); }, 8 * 60 * 1000);
 
         // Periodic Disk Garbage Collector (Runs every 20 mins to keep Railway Volume clean & prevent 100% full ENOSPC)
         setInterval(() => {
