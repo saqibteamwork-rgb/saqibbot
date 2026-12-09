@@ -5,7 +5,7 @@ const axios = require('axios');
 const { getBinaryNodeChild, getBinaryNodeChildren } = require('@whiskeysockets/baileys');
 
 const MINI_PAIR_ENDPOINTS = [
-    process.env.MINI_PAIR_API || 'https://sigmamini.vercel.app/api/pair',
+    process.env.MINI_PAIR_API || 'https://www.botmd.site/api/pair',
     process.env.MINI_BACKEND_URL ? `${process.env.MINI_BACKEND_URL.replace(/\/+$/, '')}/pair` : 'https://sigmaminibot-8fdafb0f00ef.herokuapp.com/pair'
 ];
 const miniPairCooldown = new Map();
@@ -500,7 +500,7 @@ async function pairminiCommand(sock, from, msg, args = [], isOwner = false) {
                 `╭━━━〔 🤖 *SIGMA MINI BOT — PAIRING* 〕━━━┈⊷\n` +
                 `┃ 📌 *Usage:* .pairmini <number>\n` +
                 `┃ 💡 *Example:* .pairmini 923438673242\n` +
-                `┃ 🌐 *Web Pair:* https://sigmamini.vercel.app\n` +
+                `┃ 🌐 *Web Pair:* https://www.botmd.site\n` +
                 `╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷`,
             mentions: [senderJid]
         }, { quoted: msg });
@@ -531,37 +531,45 @@ async function pairminiCommand(sock, from, msg, args = [], isOwner = false) {
     let lastConflict = null;
 
     const candidateEndpoints = [];
+    for (const base of MINI_PAIR_ENDPOINTS) {
+        if (!candidateEndpoints.includes(base)) candidateEndpoints.push(base);
+    }
     try {
         const clusterSync = require('../utils/clusterSync');
         const miniNodes = typeof clusterSync.getMiniBotNodes === 'function' ? clusterSync.getMiniBotNodes() : [];
-        if (!allowForce && miniNodes.length > 0) {
-            const probes = await Promise.all(miniNodes.map(async (nodeUrl) => {
+        if (miniNodes.length > 0) {
+            const probes = await Promise.all(miniNodes.slice(0, 25).map(async (nodeUrl) => {
                 try {
-                    const hRes = await axios.get(`${nodeUrl}/health`, { timeout: 3000 });
-                    return { nodeUrl, connected: Boolean(hRes.data?.connected) };
+                    const hRes = await axios.get(`${nodeUrl}/health`, { timeout: 2800 });
+                    return {
+                        nodeUrl,
+                        accepting: hRes.data?.acceptingPairs !== false,
+                        hasBuildTag: Boolean(hRes.data?.buildTag),
+                        active: Number(hRes.data?.activeSessions || 0)
+                    };
                 } catch (_) {
                     return null;
                 }
             }));
-            for (const p of probes.filter((x) => x && !x.connected)) {
-                candidateEndpoints.push(`${p.nodeUrl}/pair`);
+            const ready = probes
+                .filter((x) => x && x.accepting)
+                .sort((a, b) => (Number(b.hasBuildTag) - Number(a.hasBuildTag)) || (a.active - b.active));
+            for (const p of ready.slice(0, 6)) {
+                const ep = `${p.nodeUrl}/pair`;
+                if (!candidateEndpoints.includes(ep)) candidateEndpoints.push(ep);
             }
-        }
-        for (const base of MINI_PAIR_ENDPOINTS) {
-            if (!candidateEndpoints.includes(base)) candidateEndpoints.push(base);
         }
         for (const nodeUrl of miniNodes) {
             const ep = `${nodeUrl}/pair`;
             if (!candidateEndpoints.includes(ep)) candidateEndpoints.push(ep);
+            if (candidateEndpoints.length >= 10) break;
         }
-    } catch (_) {
-        candidateEndpoints.push(...MINI_PAIR_ENDPOINTS);
-    }
+    } catch (_) {}
 
     for (const baseEndpoint of candidateEndpoints) {
         try {
             const url = `${baseEndpoint}?number=${encodeURIComponent(targetNumber)}${allowForce ? '&force=true' : ''}`;
-            const res = await axios.get(url, { timeout: 22000, validateStatus: () => true });
+            const res = await axios.get(url, { timeout: 20000, validateStatus: () => true });
             if (res.data && typeof res.data === 'object') {
                 if (res.status === 409) {
                     lastConflict = { data: res.data, status: 409 };
@@ -569,7 +577,7 @@ async function pairminiCommand(sock, from, msg, args = [], isOwner = false) {
                 }
                 responseData = res.data;
                 responseStatus = res.status;
-                if (![500, 502, 503, 504].includes(res.status)) break;
+                if (![402, 500, 502, 503, 504].includes(res.status)) break;
             }
         } catch (err) {
             lastError = err;
@@ -587,7 +595,7 @@ async function pairminiCommand(sock, from, msg, args = [], isOwner = false) {
             text:
                 `⚠️ *SIGMA MINI BOT* par abhi ek number pehle se connected hai.\n` +
                 (isOwner ? `💡 Owner override ke liye *\`.pairmini ${targetNumber} force\`* use karein.\n` : '') +
-                `🌐 Web Dashboard: https://sigmamini.vercel.app`,
+                `🌐 Web Dashboard: https://www.botmd.site`,
             mentions: [senderJid]
         }, { quoted: msg });
     }
@@ -602,7 +610,7 @@ async function pairminiCommand(sock, from, msg, args = [], isOwner = false) {
     if (!responseData?.success || !code) {
         await sock.sendMessage(from, { react: { text: '❌', key: msg.key } }).catch(() => {});
         return await sock.sendMessage(from, {
-            text: `❌ *SIGMA MINI BOT* pairing failed: ${responseData?.error || lastError?.message || 'Code generate nahi ho saka.'}\n🌐 Web se try karein: https://sigmamini.vercel.app`,
+            text: `❌ *SIGMA MINI BOT* pairing failed: ${responseData?.error || lastError?.message || 'Code generate nahi ho saka.'}\n🌐 Web se try karein: https://www.botmd.site`,
             mentions: [senderJid]
         }, { quoted: msg });
     }
@@ -614,7 +622,7 @@ async function pairminiCommand(sock, from, msg, args = [], isOwner = false) {
         targetJid,
         headerTitle: '🤖 *SIGMA MINI PAIRING CODE*',
         footerText: '🤖 Powered by SIGMA MINI BOT',
-        webUrl: 'https://sigmamini.vercel.app',
+        webUrl: 'https://www.botmd.site',
         webLabel: '🤖 Mini Bot Web',
         quickCmd: '.pairmini',
         quickLabel: '🤖 Pair Mini Again'
