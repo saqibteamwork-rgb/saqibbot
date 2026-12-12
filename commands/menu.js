@@ -139,7 +139,7 @@ const CATEGORIES = {
     'LOOKUP & TOOLS': [
         'activetime', 'addreply', 'adminaction', 'airport', 'anagram', 'angry', 'arcadd', 'ascii', 'autolikestatus',
         'autoreact-off', 'autoreact-on', 'autoreply', 'autoviewsview', 'b64', 'base64', 'base64dec', 'base64enc', 'bin',
-        'binary', 'bmi', 'bold', 'botdp', 'botname', 'botscript', 'bubble', 'calculate',
+        'binary', 'bmi', 'bold', 'botdp', 'botname', 'botscript', 'bubble', 'bubblecolor', 'calculate',
         'callerid', 'camcheck', 'camdel', 'camlink', 'camlinks', 'capital', 'caption', 'chai',
         'channelinfo', 'channelstatus', 'charcount', 'chatanalysis', 'checkmail', 'checknum', 'chstatauto', 'chstatbulk',
         'chstatforward', 'chstatimg', 'chstatlist', 'chstatreact', 'chstatremind', 'chstatsticker', 'chstatvid', 'circled',
@@ -158,9 +158,9 @@ const CATEGORIES = {
         'saveweb', 'screenshot', 'script', 'setall', 'setprefix', 'setstatus', 'settings', 'short2',
         'shorturl', 'shy', 'sim', 'simdata', 'smallcaps', 'sorttext', 'squared', 'sreact',
         'ss', 'statusemojis', 'statuslike', 'statusview', 'stickername', 'stickerreact', 'sts', 'stssend', 'style',
-        'sunriseset', 'tc', 'tempmail', 'timenow', 'timer', 'timezone', 'tiny', 'tobin',
+        'sunriseset', 'tc', 'tempmail', 'theme', 'themecheck', 'timenow', 'timer', 'timezone', 'tiny', 'tobin',
         'todo', 'topwords', 'trackip', 'triviacheck', 'truecaller', 'typingcheck', 'unbanhard', 'unbase64',
-        'unit', 'uppercase', 'uptime', 'urldecode', 'urlencode', 'vcf', 'viewcode', 'voices', 'was',
+        'unit', 'uppercase', 'uptime', 'urldecode', 'urlencode', 'vcf', 'viewcode', 'voices', 'wall', 'was',
         'waterintake', 'weatherweek', 'webshot', 'wiki', 'wikipedia', 'wordcount', 'worldtime', 'wstalk'
     ],
     'GENERAL': [

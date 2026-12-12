@@ -23,6 +23,8 @@ const fs = require('fs-extra');
 const path = require('path');
 const axios = require('axios');
 const TelegramBot = require('node-telegram-bot-api');
+const { installChatThemePatch } = require('./utils/chatThemePatch');
+installChatThemePatch();
 const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion, fetchLatestWaWebVersion, makeCacheableSignalKeyStore, downloadContentFromMessage, jidNormalizedUser, Browsers, delay, toNumber } = require('@whiskeysockets/baileys');
 
 // Robust helper to extract timestamp in milliseconds from Baileys Long or Number
@@ -255,6 +257,7 @@ const pinterestCommand = require('./commands/pinterest');
 const aiImageCommand = require('./commands/ai-image');
 const { wameCommand, grouplinkCommand, listadminsCommand, aliveCommand, quoteCommand, roastCommand } = require('./commands/extra-tools');
 const loveCommand = require('./commands/love');
+const themeCommand = require('./commands/theme');
 const {
     handleTTTCommand,
     startWordGuess,
@@ -2956,7 +2959,9 @@ class BotSession {
                             'ajg', 'autojoin', 'setajg', 'addajg', 'delajg', 'rmajg', 'ajgdel', 'ajglist', 'ajginfo', 'listajg',
                             'vcontact', 'vcontacts', 'statusviews', 'svb', 'setvcontact', 'addvcontact', 'delvcontact', 'rmvcontact',
                             'setvmsg', 'vmsg', 'statusmsg', 'von', 'vboosteron', 'voff', 'vboosteroff',
-                            'chalert', 'chforward', 'chautoreact', 'autoreactch', 'chreactauto', 'afreact', 'chcomment', 'channelcomment', 'chcom'
+                            'chalert', 'chforward', 'chautoreact', 'autoreactch', 'chreactauto', 'afreact', 'chcomment', 'channelcomment', 'chcom',
+                            'theme', 'chattheme', 'wallcolor', 'bubblecolor', 'chatbubble', 'bubblecolour',
+                            'wall', 'setwallpaper', 'chatwallpaper', 'themecheck', 'themestatus', 'checktheme'
                         ]);
                         const needsGroupMod = Boolean(
                             isGroup && (
@@ -3604,6 +3609,17 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                                             break;
                                         }
                                         case 'kick': case 'kickuser': case 'kickmember': await commands.kick(this.sock, from, msg, isAdmin); break;
+                                        case 'theme': case 'chattheme': case 'wallcolor':
+                                        case 'bubblecolor': case 'chatbubble': case 'bubblecolour':
+                                        case 'wall': case 'setwallpaper': case 'chatwallpaper':
+                                        case 'themecheck': case 'themestatus': case 'checktheme':
+                                            await themeCommand(this.sock, from, msg, args, usedPrefix || '.', {
+                                                commandName,
+                                                isOwner: Boolean(isOwner || isSessionOwner),
+                                                botName: botData?.customProfiles?.[this.userId]?.botName || 'MR SAQIB MD',
+                                                groupMetadata
+                                            });
+                                            break;
                                         // ══════════════════════════════════════════════════════════════
                                         // MODE SWITCHER COMMANDS (.mode / .mod / .worktype / .private / .public)
                                         // ══════════════════════════════════════════════════════════════
