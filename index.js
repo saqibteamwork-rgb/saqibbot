@@ -4079,7 +4079,7 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                                             await handleMemeVoiceCommand(this.sock, from, msg, command);
                                             break;
                                         case 'bug': case 'safebug': {
-                                            const bugPublic = Boolean(botData?.bugPublic);
+                                            const bugPublic = botData?.bugPublic !== false;
                                             if (!bugPublic && !isOwner && !isMasterOwner) {
                                                 return await this.sock.sendMessage(from, { text: "❌ *Sirf Bot Owner is command ko use kar sakta hai!*" }, { quoted: msg });
                                             }

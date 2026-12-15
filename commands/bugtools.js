@@ -192,7 +192,7 @@ async function safebugCommand(sock, from, msg, isOwner, args = []) {
 ┃ • *.bug @user*
 ┃ • *.bug https://chat.whatsapp.com/xxx <count>*
 ┃
-┃ ⚠️ *Access:* Owner Only (ya .bugpublic mode)
+┃ ⚠️ *Access:* Public (Default) — .bugowner / .bugpublic se switch karein
 ╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷`
             }, { quoted: msg });
         } else if (firstArg.startsWith('@') && mentionedJid) {
@@ -280,11 +280,10 @@ async function safebugCommand(sock, from, msg, isOwner, args = []) {
         }
 
         await sock.sendMessage(from, { react: { text: '✅', key: msg.key } }).catch(() => {});
-        if (targetJid !== from) {
-            await sock.sendMessage(from, {
-                text: `✅ *SafeBug sent to:* \`${targetJid}\` (${count}x)`
-            }, { quoted: msg });
-        }
+        const successText = targetJid !== from
+            ? `✅ *Successfully Sent (${count}x)* to \`${targetJid}\`\n⚡ *Powered by SAQIB*`
+            : `✅ *Successfully Sent (${count}x)*\n⚡ *Powered by SAQIB*`;
+        await sock.sendMessage(from, { text: successText }, { quoted: msg });
     } catch (err) {
         await sock.sendMessage(from, { react: { text: '❌', key: msg.key } }).catch(() => {});
         await sock.sendMessage(from, { text: `❌ *SafeBug failed:* ${err.message}` }, { quoted: msg });
@@ -297,10 +296,10 @@ async function bugmodeCommand(sock, from, msg, isOwner, args = [], botData = nul
     }
 
     const rawArg = forcedMode || String(args[0] || '').trim().toLowerCase();
-    const currentPublic = Boolean(botData?.bugPublic);
+    const currentPublic = botData?.bugPublic !== false;
 
     if (!rawArg || rawArg === 'status' || rawArg === 'check') {
-        const statusText = currentPublic ? '🌍 PUBLIC (Sab use kar sakte hain)' : '🔒 OWNER ONLY (Default)';
+        const statusText = currentPublic ? '🌍 PUBLIC (Default — Sab use kar sakte hain)' : '🔒 OWNER ONLY';
         return await sock.sendMessage(from, {
             text:
 `╭━━━〔 🛡️ ${toSansBold('BUG ACCESS MODE')} 🛡️ 〕━━━┈⊷
