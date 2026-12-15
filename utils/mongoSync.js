@@ -205,16 +205,31 @@ async function initialSync() {
 
             if (target.key === 'auto_follow') {
                 if (cloudDoc && cloudDoc.payload) {
+                    const { isRemovedAutoFollowChannel } = require('./autoFollowManager');
                     const cloudChannels = (cloudDoc.payload && cloudDoc.payload.channels) || {};
                     const localChannels = (localData && localData.channels) || {};
                     const mergedChannels = { ...localChannels, ...cloudChannels };
-                    delete mergedChannels['120363421389121979@newsletter'];
-                    delete mergedChannels['120363431398741855@newsletter'];
+                    let cloudHadRemoved = false;
+                    for (const k of Object.keys(mergedChannels)) {
+                        if (isRemovedAutoFollowChannel(k, mergedChannels[k])) {
+                            if (Object.prototype.hasOwnProperty.call(cloudChannels, k)) {
+                                cloudHadRemoved = true;
+                            }
+                            delete mergedChannels[k];
+                        }
+                    }
                     const mergedData = {
                         channels: mergedChannels,
                         updatedAt: Date.now()
                     };
                     fs.writeJsonSync(target.file, mergedData, { spaces: 2 });
+                    if (cloudHadRemoved) {
+                        await queryTimeout(col.updateOne(
+                            { _id: target.key },
+                            { $set: { _id: target.key, payload: mergedData, updatedAt: Date.now() } },
+                            { upsert: true }
+                        ), 4000).catch(() => {});
+                    }
                     console.log(`📥 [MongoDB Sync] Permanently restored & merged "${target.key}" (${Object.keys(mergedChannels).length} channels) from cloud!`);
                     continue;
                 } else if (localData && Object.keys(localData).length > 0) {

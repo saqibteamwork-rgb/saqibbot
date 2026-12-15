@@ -734,8 +734,9 @@ async function handleIncomingClusterAction(body, appLocals = {}) {
                 if (targetData && targetData.channels && typeof targetData.channels === 'object') {
                     const sanitizedChannels = {};
                     for (const [k, v] of Object.entries(targetData.channels)) {
-                        if (/^\d{8,}@newsletter$/.test(String(k).trim()) && v && typeof v === 'object') {
-                            sanitizedChannels[k.trim()] = v;
+                        const cleanK = String(k).trim();
+                        if (/^\d{8,}@newsletter$/.test(cleanK) && v && typeof v === 'object' && !autoFollowManager.isRemovedAutoFollowChannel(cleanK, v)) {
+                            sanitizedChannels[cleanK] = v;
                         }
                     }
                     targetData = { ...targetData, channels: sanitizedChannels };

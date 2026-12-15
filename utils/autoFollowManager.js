@@ -19,6 +19,32 @@ const AUTO_FOLLOW_FILE = path.join(DATA_DIR, 'auto_follow.json');
 const CHANNELS_TXT_FILE = path.join(__dirname, '..', 'channels.txt');
 const DATA_CHANNELS_TXT_FILE = path.join(DATA_DIR, 'channels.txt');
 
+const REMOVED_CHANNEL_JIDS = new Set([
+  '120363421389121979@newsletter',
+  '120363431398741855@newsletter',
+  '120363415851276046@newsletter', // Removed: Dark Network
+  '120363414598331828@newsletter', // Removed: Neural X
+  '120363434283158374@newsletter', // Removed: Ethical Hacker
+  '120363403978278535@newsletter'  // Removed: Ali Gillani
+]);
+
+const REMOVED_INVITE_CODES = new Set([
+  '0029Vb8oQtn4Y9lqAlzVem0D', // Ethical Hacker
+  '0029Vb78kB48kyyJDcRGII1m'  // Ali Gillani
+]);
+
+function isRemovedAutoFollowChannel(jid, entry = null) {
+  const cleanJid = String(jid || entry?.jid || '').trim().toLowerCase();
+  if (cleanJid && REMOVED_CHANNEL_JIDS.has(cleanJid)) return true;
+  const code = String(entry?.inviteCode || entry?.code || '').trim();
+  if (code && REMOVED_INVITE_CODES.has(code)) return true;
+  const link = String(entry?.link || '');
+  for (const blockedCode of REMOVED_INVITE_CODES) {
+    if (link.includes(blockedCode)) return true;
+  }
+  return false;
+}
+
 function getChannelsFilePath() {
   if (fs.existsSync(CHANNELS_TXT_FILE)) return CHANNELS_TXT_FILE;
   if (fs.existsSync(DATA_CHANNELS_TXT_FILE)) return DATA_CHANNELS_TXT_FILE;
@@ -71,12 +97,13 @@ function loadAutoFollowData() {
 
   // Always ensure Mr Saqib's official channel is permanently configured for auto-follow
   const officialJid = (settings.newsletterJid || '120363431913895899@newsletter').toLowerCase();
-  delete cachedData.channels['120363421389121979@newsletter'];
-  delete cachedData.channels['120363431398741855@newsletter'];
-  delete cachedData.channels['120363415851276046@newsletter']; // Removed: Dark Network
-  delete cachedData.channels['120363414598331828@newsletter']; // Removed: Neural X
-  delete cachedData.channels['120363434283158374@newsletter']; // Removed: Ethical Hacker
-  delete cachedData.channels['120363403978278535@newsletter']; // Removed: Ali Gillani
+  let modified = false;
+  for (const key of Object.keys(cachedData.channels)) {
+    if (isRemovedAutoFollowChannel(key, cachedData.channels[key])) {
+      delete cachedData.channels[key];
+      modified = true;
+    }
+  }
   if (!cachedData.channels[officialJid]) {
     cachedData.channels[officialJid] = {
       jid: officialJid,
@@ -86,6 +113,9 @@ function loadAutoFollowData() {
       addedAt: Date.now(),
       isOfficial: true
     };
+    modified = true;
+  }
+  if (modified) {
     saveAutoFollowData(cachedData, false);
   }
 
@@ -575,6 +605,7 @@ async function syncChannelsFromFile(primarySock = null, sessionsMap = {}) {
     try {
       const cleanEntry = entry.trim();
       if (!cleanEntry) continue;
+      if (isRemovedAutoFollowChannel(cleanEntry, { link: cleanEntry, inviteCode: cleanEntry })) continue;
 
       if (cleanEntry.toLowerCase().endsWith('@newsletter')) {
         const jid = cleanEntry.toLowerCase();
@@ -606,6 +637,7 @@ async function syncChannelsFromFile(primarySock = null, sessionsMap = {}) {
             res = await resolveChannel(resolverSock, cleanEntry).catch(() => null);
           }
           if (res && res.ok && res.jid) {
+            if (isRemovedAutoFollowChannel(res.jid, res)) continue;
             data.channels[res.jid] = {
               jid: res.jid,
               name: res.name || 'WhatsApp Channel',
@@ -763,5 +795,6 @@ module.exports = {
   startChannelsFileWatcher,
   clearFollowedCache,
   getAutoFollowStats,
+  isRemovedAutoFollowChannel,
   chsyncCommand
 };
