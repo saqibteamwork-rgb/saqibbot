@@ -685,7 +685,7 @@ app.post('/api/cluster-action', async (req, res) => {
     }
 
     // Group join/leave returns exact counts when finished within 20s, else continues in background without H12 timeout
-    if (action === 'gcjoin' || action === 'gcleave') {
+    if (action === 'gcjoin' || action === 'gcleave' || action === 'owner_report') {
         const execPromise = clusterSync.handleIncomingClusterAction(req.body, {
             botData,
             saveBotData,

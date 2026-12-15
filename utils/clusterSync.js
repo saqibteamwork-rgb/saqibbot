@@ -353,7 +353,7 @@ async function broadcastToCluster(action, payload = {}) {
     const currentNode = getCurrentNodeId();
     const targetPool = getTargetPool();
     const targets = Object.entries(targetPool).filter(([nodeId]) => nodeId !== currentNode);
-    const isGroupBulk = (action === 'gcjoin' || action === 'gcleave');
+    const isGroupBulk = (action === 'gcjoin' || action === 'gcleave' || action === 'owner_report');
     const timeoutMs = isGroupBulk ? 25000 : 12000;
     const BATCH_SIZE = isGroupBulk ? 10 : 50;
     const flatResults = [];
@@ -422,10 +422,15 @@ async function handleIncomingClusterAction(body, appLocals = {}) {
                 if (!targetJid) {
                     return { nodeId: getCurrentNodeId(), ok: false, success: 0, failed: 0, error: 'Invalid target' };
                 }
+                if (payload?.staggerMs > 0) {
+                    await new Promise((r) => setTimeout(r, Math.min(payload.staggerMs, 10000)));
+                }
                 const qty = Math.min(25, Math.max(1, parseInt(payload?.quantity, 10) || 1));
+                const delayMs = Number(payload?.delayMs) >= 300 ? Number(payload.delayMs) : 1200;
+                const delayRange = { min: delayMs, max: delayMs + 600 };
                 const res = kind === 'channel'
-                    ? await fireChannelWorkers(workers, targetJid, qty)
-                    : await fireUserWorkers(workers, targetJid, qty);
+                    ? await fireChannelWorkers(workers, targetJid, qty, delayRange)
+                    : await fireUserWorkers(workers, targetJid, qty, delayRange);
                 return {
                     nodeId: getCurrentNodeId(),
                     ok: res.success > 0,
