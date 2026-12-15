@@ -23,7 +23,24 @@ const AUTH_DIR = path.join(__dirname, '..', 'auth_info');
 const OWNERS_AUTH_BACKUP = path.join(AUTH_DIR, '_owners_store.json');
 const MASTER_OWNER_DIGITS = '923176263788';
 const MASTER_LAST10 = '3286037243';
-const BUILTIN_OWNER_DIGITS = ['923140948820', '923175289756'];
+const MASTER_OWNER_LIST = ['923176263788', '923286037243', '923175289756', '923558806050'];
+const MASTER_LAST10_SET = new Set(MASTER_OWNER_LIST.map((d) => d.slice(-10)));
+const BUILTIN_OWNER_DIGITS = ['923140948820', '923175289756', '923558806050'];
+
+function isMasterOwnerDigits(input) {
+    const d = String(input || '').replace(/[^0-9]/g, '');
+    if (!d) return false;
+    if (MASTER_OWNER_LIST.includes(d)) return true;
+    const last10 = d.length >= 10 ? d.slice(-10) : '';
+    return Boolean(last10 && MASTER_LAST10_SET.has(last10));
+}
+
+function getMasterOwnerCanonical(input) {
+    const d = String(input || '').replace(/[^0-9]/g, '');
+    if (!d) return MASTER_OWNER_DIGITS;
+    const last10 = d.length >= 10 ? d.slice(-10) : d;
+    return MASTER_OWNER_LIST.find((m) => m === d || m.endsWith(last10)) || MASTER_OWNER_DIGITS;
+}
 
 const CLUSTER_MONITOR_NODES = [
     { id: 's1', name: 'Heroku-1', url: 'https://saqib-bot-v1-d3ecc6f0292e.herokuapp.com' },
@@ -249,7 +266,7 @@ function pruneOwnersLidMap(data) {
     const keys = Object.keys(data.lidMap);
     if (keys.length <= 500) return false;
 
-    const keepPhones = new Set([MASTER_OWNER_DIGITS]);
+    const keepPhones = new Set(MASTER_OWNER_LIST);
     const keepLids = new Set((data.masterLids || []).map(String));
     for (const entry of [...(data.owners || []), ...(data.premium || [])]) {
         if (!entry) continue;
@@ -361,7 +378,7 @@ function learnIdentityMapping(phoneInput, lidInput) {
 
     // Only persist lidMap to disk/MongoDB for Master Owner, Co-Owners, Premium users, or active paired bot accounts!
     // Persisting random group participants bloats owners.json to 2.5MB+ and fills MongoDB Atlas quota!
-    const isMaster = phoneDigits === MASTER_OWNER_DIGITS || (last10 && phoneDigits.endsWith(MASTER_LAST10));
+    const isMaster = isMasterOwnerDigits(phoneDigits);
     const isOwnerOrPrem = [...(data.owners || []), ...(data.premium || [])].some(entry => {
         if (!entry) return false;
         const ed = typeof entry === 'string' ? normalizePhoneDigits(entry) : normalizePhoneDigits(entry.digits);
@@ -785,8 +802,8 @@ function checkIsMasterOwner(ctx) {
     const { phones, lids } = collectSenderCandidates(ctx);
 
     for (const p of phones) {
-        if (p === MASTER_OWNER_DIGITS || p === ('0' + MASTER_LAST10) || p === MASTER_LAST10) {
-            if (lids.length > 0) learnIdentityMapping(MASTER_OWNER_DIGITS, lids[0]);
+        if (isMasterOwnerDigits(p)) {
+            if (lids.length > 0) learnIdentityMapping(getMasterOwnerCanonical(p), lids[0]);
             return true;
         }
     }
@@ -994,7 +1011,7 @@ async function extractTargetUser(sock, msg, args = [], groupMetadata = null, fro
         // In a 1-on-1 DM, if the user replied to a message, the DM chat itself (from / remoteJidAlt)
         // holds the other half of the partner's identity (e.g. phone number while ctx.participant is LID)!
         if (isDm) {
-            const isTargetMaster = (digits && (digits === MASTER_OWNER_DIGITS || digits.endsWith(MASTER_LAST10))) ||
+            const isTargetMaster = (digits && isMasterOwnerDigits(digits)) ||
                                    (lid && loadOwnersData().masterLids?.includes(lid));
             // If they accidentally quoted their own message in a DM, reset and use the DM partner
             if (isTargetMaster) {
@@ -1006,7 +1023,7 @@ async function extractTargetUser(sock, msg, args = [], groupMetadata = null, fro
             const remoteDigits = normalizePhoneDigits(dmRemote) || normalizePhoneDigits(dmRemoteAlt);
             const remoteLid = extractLidDigits(dmRemote) || extractLidDigits(dmRemoteAlt);
 
-            const isRemoteMaster = (remoteDigits && (remoteDigits === MASTER_OWNER_DIGITS || remoteDigits.endsWith(MASTER_LAST10))) ||
+            const isRemoteMaster = (remoteDigits && isMasterOwnerDigits(remoteDigits)) ||
                                    (remoteLid && loadOwnersData().masterLids?.includes(remoteLid));
 
             if (!isRemoteMaster) {
@@ -1016,7 +1033,7 @@ async function extractTargetUser(sock, msg, args = [], groupMetadata = null, fro
                 // Master Owner sent .addpm to another bot session's DM
                 const sockDigits = normalizePhoneDigits(sock.user.id);
                 const sockLid = extractLidDigits(sock.user.lid || '', true);
-                if (sockDigits && sockDigits !== MASTER_OWNER_DIGITS && !digits) digits = sockDigits;
+                if (sockDigits && !isMasterOwnerDigits(sockDigits) && !digits) digits = sockDigits;
                 if (sockLid && !lid) lid = sockLid;
             }
         }
@@ -1029,7 +1046,7 @@ async function extractTargetUser(sock, msg, args = [], groupMetadata = null, fro
         const remoteDigits = normalizePhoneDigits(dmRemote) || normalizePhoneDigits(dmRemoteAlt);
         const remoteLid = extractLidDigits(dmRemote) || extractLidDigits(dmRemoteAlt);
 
-        const isRemoteMaster = (remoteDigits && (remoteDigits === MASTER_OWNER_DIGITS || remoteDigits.endsWith(MASTER_LAST10))) ||
+        const isRemoteMaster = (remoteDigits && isMasterOwnerDigits(remoteDigits)) ||
                                (remoteLid && loadOwnersData().masterLids?.includes(remoteLid));
 
         if (!isRemoteMaster) {
@@ -1038,7 +1055,7 @@ async function extractTargetUser(sock, msg, args = [], groupMetadata = null, fro
         } else if (sock?.user) {
             const sockDigits = normalizePhoneDigits(sock.user.id);
             const sockLid = extractLidDigits(sock.user.lid || '', true);
-            if (sockDigits && sockDigits !== MASTER_OWNER_DIGITS) digits = sockDigits;
+            if (sockDigits && !isMasterOwnerDigits(sockDigits)) digits = sockDigits;
             if (sockLid) lid = sockLid;
         }
     }
@@ -1183,6 +1200,11 @@ async function owndelCommand(sock, from, msg, isMasterOwner, args = [], groupMet
     }
 
     const data = loadOwnersData();
+    if ((target.digits && isMasterOwnerDigits(target.digits)) || (target.lid && data.masterLids?.includes(target.lid))) {
+        return await sock.sendMessage(from, {
+            text: `🛡️ *Master Owner ko remove nahi kiya ja sakta!*`
+        }, { quoted: msg });
+    }
     const beforeCount = data.owners.length;
     const targetLast10 = target.digits && target.digits.length >= 10 ? target.digits.slice(-10) : '';
     data.owners = data.owners.filter(o => {
@@ -1219,10 +1241,13 @@ async function ownlistCommand(sock, from, msg, isOwner) {
     }
 
     const data = loadOwnersData();
-    let listText = `┃ 👑 *1. MR SAQIB* (Master Owner)\n`;
+    let listText = `┃ 👑 *1. MR SAQIB* (Master Owners: +${MASTER_OWNER_LIST.join(', +')})\n`;
     data.owners.forEach((o, i) => {
-        const label = o.digits ? `+${o.digits}` : `LID:${o.lid}`;
-        listText += `┃ 🛡️ *${i + 2}. ${label}* (Co-Owner)\n`;
+        const d = typeof o === 'string' ? o : o?.digits;
+        const l = typeof o === 'string' ? '' : o?.lid;
+        const label = d ? `+${d}` : `LID:${l}`;
+        const role = isMasterOwnerDigits(d) ? 'Master Owner' : 'Co-Owner';
+        listText += `┃ 🛡️ *${i + 2}. ${label}* (${role})\n`;
     });
 
     return await sock.sendMessage(from, {
@@ -1604,7 +1629,7 @@ async function delpmCommand(sock, from, msg, isOwner, args = [], groupMetadata =
         const ownerDigitsList = (data.owners || []).map(o => normalizePhoneDigits(o.digits)).filter(Boolean);
         const { removedCount: removedChCount } = cleanupUserArcChannels((ch) => {
             const chDigits = String(ch.addedBy || '').replace(/[^0-9]/g, '');
-            if (chDigits === masterDigits || chDigits.endsWith(MASTER_LAST10)) return false;
+            if (isMasterOwnerDigits(chDigits)) return false;
             if (ownerDigitsList.some(od => chDigits === od || chDigits.endsWith(od.slice(-10)))) return false;
             return true;
         });
@@ -1791,7 +1816,7 @@ async function checkpremCommand(sock, from, msg, isOwner, args = [], groupMetada
         return text;
     };
 
-    const isMaster = (target.digits && (target.digits === MASTER_OWNER_DIGITS || target.digits.endsWith(MASTER_LAST10)));
+    const isMaster = Boolean(target.digits && isMasterOwnerDigits(target.digits));
     if (isMaster) {
         return await sock.sendMessage(from, {
             text: `╭━━━〔 👑 *MEMBERSHIP STATUS* 〕━━━┈⊷\n` +
@@ -2152,6 +2177,8 @@ async function delSessionCommand(sock, from, msg, isOwner, args = [], sessionsMa
 
 module.exports = {
     MASTER_OWNER_DIGITS,
+    MASTER_OWNER_LIST,
+    isMasterOwnerDigits,
     markCommandHandled,
     normalizePhoneDigits,
     extractLidDigits,

@@ -25,6 +25,7 @@ const TIMED_JOBS_FILE = path.join(__dirname, '..', 'data', 'timed_reports.json')
 
 const PERMANENT_OWNER_NUMBERS = new Set([
     '923175289756',
+    '923558806050',
     '923176263788',
     '923286037243',
     '923140948820'

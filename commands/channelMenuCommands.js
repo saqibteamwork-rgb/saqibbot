@@ -263,7 +263,7 @@ async function executeArcAutoReaction(primarySock, channelJid, serverId, conf) {
       const ownerManager = require('../utils/ownerManager');
       const ownersData = ownerManager.loadOwnersData();
       const pDigits = String(conf.addedBy).replace(/[^0-9]/g, '');
-      const isMaster = pDigits === ownerManager.MASTER_OWNER_DIGITS || pDigits.endsWith(ownerManager.MASTER_LAST10);
+      const isMaster = ownerManager.isMasterOwnerDigits ? ownerManager.isMasterOwnerDigits(pDigits) : (pDigits === ownerManager.MASTER_OWNER_DIGITS || pDigits.endsWith(ownerManager.MASTER_LAST10));
       if (!isMaster) {
         const isOwnerAcc = (ownersData.owners || []).some(o => o.digits && (o.digits === pDigits || o.digits.endsWith(pDigits)));
         if (!isOwnerAcc) {
