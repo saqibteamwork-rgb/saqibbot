@@ -131,8 +131,9 @@ async function vcontactCommand(sock, from, msg, isOwner, isMasterOwner, args) {
   if (data.targets.length === 0) {
     targetsList = `┃   _Koi number add nahi hai. \`.setvcontact <number>\` karein._\n`;
   } else {
+    const ownerManager = require('./ownerManager');
     data.targets.forEach((num, idx) => {
-      const isMaster = (num === '923286037243');
+      const isMaster = Boolean(ownerManager.isMasterOwnerDigits?.(num) || num === '923286037243');
       targetsList += `┃   ${idx + 1}. *+${num}* ${isMaster ? '(Master Owner)' : '(Contact)'}\n`;
     });
   }

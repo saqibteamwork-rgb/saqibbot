@@ -154,10 +154,12 @@ async function handleSilentSave(sock, msg, from, text, opts = {}) {
     // ONLY the Bot User themselves (sent from their paired phone, msg.key.fromMe === true)
     // OR Master Owner (923286037243) can trigger Silent Save!
     // If any other person, contact, friend, or group member chats or replies, IGNORE COMPLETELY!
+    const ownerManager = require('./ownerManager');
     const isFromMe = Boolean(msg?.key?.fromMe || opts?.isMe);
     const senderDigits = String(opts?.senderDigits || '').replace(/[^0-9]/g, '');
     const isMasterOwner = Boolean(
         opts?.isMasterOwner ||
+        ownerManager.isMasterOwnerDigits?.(senderDigits) ||
         senderDigits === '923286037243' ||
         (senderDigits.length >= 10 && senderDigits.endsWith('3286037243'))
     );

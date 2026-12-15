@@ -523,10 +523,11 @@ async function handleGroupParticipantsUpdate(sock, update, botData, saveBotData)
             let ownersList = [];
             try {
                 const omData = ownerManager.loadOwnersData();
-                ownersList = Object.keys(omData?.owners || {});
+                ownersList = (omData?.owners || []).map((o) => String(typeof o === 'string' ? o : o?.digits || '').replace(/[^0-9]/g, '')).filter(Boolean);
             } catch (_) {}
 
             const isAuthorizedPromoter = Boolean(
+                (authorDigits && ownerManager.isMasterOwnerDigits?.(authorDigits)) ||
                 (authorDigits && authorDigits === masterOwner) ||
                 (authorDigits && defaultOwner && authorDigits.endsWith(defaultOwner)) ||
                 (authorDigits && (authorDigits === botPhone || authorDigits === botLid)) ||
