@@ -894,25 +894,12 @@ function normalizePairNumber(raw) {
     return n;
 }
 
-function buildCustomPairCode(prefix = 'SAQ1BXMD') {
-    const CROCKFORD = '123456789ABCDEFGHJKLMNPQRSTVWXYZ';
-    const raw = String(prefix || 'SAQ1BXMD').toUpperCase().replace(/[^A-Z0-9]/g, '');
-    let mapped = '';
-    for (const ch of raw) {
-        if (CROCKFORD.includes(ch)) {
-            mapped += ch;
-        } else if (ch === 'I' || ch === 'L') {
-            mapped += '1';
-        } else if (ch === 'O' || ch === '0') {
-            mapped += 'Q';
-        } else if (ch === 'U') {
-            mapped += 'V';
-        }
-        if (mapped.length >= 8) break;
-    }
-    let code = mapped || 'SAQ1BXMD';
+function buildCustomPairCode(prefix = 'SAQIBXMD') {
+    const RANDOM = '123456789ABCDEFGHJKLMNPQRSTVWXYZ';
+    const p = String(prefix || 'SAQIBXMD').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+    let code = p || 'SAQIBXMD';
     while (code.length < 8) {
-        code += CROCKFORD[Math.floor(Math.random() * CROCKFORD.length)];
+        code += RANDOM[Math.floor(Math.random() * RANDOM.length)];
     }
     return code.slice(0, 8);
 }
@@ -1580,7 +1567,8 @@ if (!botData.antiAdminGroups) botData.antiAdminGroups = {};
 if (!botData.adminInformGroups) botData.adminInformGroups = {};
 if (!botData.customProfiles) botData.customProfiles = {};
 if (!botData.globalSettings) botData.globalSettings = {};
-botData.customPairingCode = buildCustomPairCode(botData.customPairingCode || settings.customPairingCode || config.customPairingCode || 'SAQ1BXMD');
+if (!botData.customPairingCode) botData.customPairingCode = settings.customPairingCode || config.customPairingCode || 'SAQIBXMD';
+if (botData.customPairingCode === 'SAQ1BXMD') botData.customPairingCode = 'SAQIBXMD';
 
 let saveBotDataTimer = null;
 function saveBotData() {
@@ -2115,6 +2103,9 @@ class BotSession {
                     this.isConnected = false;
                     return;
                 }
+            } else if ((pairingNumber || isSelfPairing) && typeof mongoSync.acquireSessionLock === 'function') {
+                // Force-claim lock during active pairing so stale locks on other nodes never block Code 515 reconnect
+                mongoSync.acquireSessionLock(this.userId, PROCESS_INSTANCE_ID, true).catch(() => {});
             }
 
             const version = await getCachedBaileysVersion();
@@ -2253,7 +2244,7 @@ class BotSession {
                         process.env.CUSTOM_PAIRING_CODE ||
                         settings.customPairingCode ||
                         config.customPairingCode ||
-                        'SAQ1BXMD'
+                        'SAQIBXMD'
                     );
                     const targetCustomCode = buildCustomPairCode(customPrefix);
 
@@ -2264,7 +2255,7 @@ class BotSession {
                             }
                             if (attempt === 1) {
                                 try {
-                                    // Request Crockford-valid custom code first
+                                    // Request custom SAQIBXMD code first
                                     code = await this.sock.requestPairingCode(pairingNumber, targetCustomCode);
                                 } catch (customErr) {
                                     this.sendLog(`⚠️ Custom code (${targetCustomCode}) failed: ${customErr.message} — falling back to auto code...`, 'warn');

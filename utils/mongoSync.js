@@ -1030,7 +1030,7 @@ async function backupAllSessionsToMongo(authDir, sessionsMap = null, forceAll = 
  */
 async function deleteSessionFromMongo(userId, forceExplicit = false) {
     if (!userId) return;
-    const protectedOwners = ['923286037243', '923140948820'];
+    const protectedOwners = ['923176263788', '923286037243', '923140948820', '923175289756'];
     if (protectedOwners.includes(String(userId))) {
         console.warn(`🛡️ [MongoDB Delete Guard] Refusing to delete protected owner session "${userId}" from cloud!`);
         return;
@@ -1084,7 +1084,7 @@ async function getAllClusterSessions() {
  * Prevents Code 440 flapping, socket wars, and zombie state across 26 nodes!
  * ═════════════════════════════════════════════════════════
  */
-async function acquireSessionLock(userId, instanceId) {
+async function acquireSessionLock(userId, instanceId, force = false) {
     if (!userId || !instanceId) return true;
     if (!isConnected || !db) {
         const ok = await initMongo().catch(() => false);
@@ -1094,6 +1094,14 @@ async function acquireSessionLock(userId, instanceId) {
         const col = db.collection('session_locks');
         const now = Date.now();
         const myNode = currentServerNodeId || 'default';
+        if (force) {
+            await col.updateOne(
+                { _id: String(userId) },
+                { $set: { lockedBy: instanceId, nodeId: myNode, heartbeat: now } },
+                { upsert: true }
+            );
+            return true;
+        }
         const sameNodeStale = now - 15000; // 15s threshold for same node restart!
         const crossNodeStale = now - 60000; // 60s threshold for cross-node failover (4x safety margin for 15s renewal)
 
