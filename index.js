@@ -312,7 +312,6 @@ global.getMessage = (key) => {
     if (!id) return undefined;
     return viewOnceManager.getRawMessage(id) || messageLogs[id]?.rawMessage;
 };
-global.messageLogs = messageLogs;
 
 // Newly added command suites: Anime, Search, Extra Fun, Utility, Textmaker
 const { waifuCommand, nekoCommand, animeQuoteCommand, animeSearchCommand } = require('./commands/anime');
@@ -1648,6 +1647,7 @@ const globalMsgRetryCounterCache = {
 const sessions = {};
 const userSockets = {};
 const messageLogs = {};
+global.messageLogs = messageLogs;
 
 // Expose active sessions to channelHub and multi-session plugins
 global.ProBoySessionManager = {
