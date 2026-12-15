@@ -169,7 +169,7 @@ async function safebugCommand(sock, from, msg, isOwner, args = []) {
     }
 
     let targetJid = from;
-    let count = 1;
+    let count = 5;
     const firstArg = String(args[0] || '').trim();
     const mentionedJid = msg?.message?.extendedTextMessage?.contextInfo?.mentionedJid?.[0] || '';
 
@@ -186,18 +186,18 @@ async function safebugCommand(sock, from, msg, isOwner, args = []) {
                 text:
 `╭━━━〔 🛡️ ${toSansBold('SAFE BUG TOOL')} 🛡️ 〕━━━┈⊷
 ┃ 📌 *Usage:*
-┃ • *.bug* / *.safebug* (Current chat ya group)
-┃ • *.bug <count>* (1-10 rounds current chat mein)
+┃ • *.bug* / *.safebug* (Current chat mein 5x send)
+┃ • *.bug <count>* (1-10 rounds, default 5)
 ┃ • *.bug <number>|<count>*
 ┃ • *.bug @user*
 ┃ • *.bug https://chat.whatsapp.com/xxx <count>*
 ┃
-┃ ⚠️ *Access:* Owner Only!
+┃ ⚠️ *Access:* Owner Only (ya .bugpublic mode)
 ╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷`
             }, { quoted: msg });
         } else if (firstArg.startsWith('@') && mentionedJid) {
             targetJid = mentionedJid;
-            if (args[1]) count = Math.min(Math.max(parseInt(args[1], 10) || 1, 1), 10);
+            if (args[1]) count = Math.min(Math.max(parseInt(args[1], 10) || 5, 1), 10);
         } else if (firstArg.includes('chat.whatsapp.com/')) {
             const linkMatch = firstArg.match(/chat\.whatsapp\.com\/([A-Za-z0-9_-]+)/i);
             if (!linkMatch) return await sock.sendMessage(from, { text: "❌ Invalid WhatsApp group link!" }, { quoted: msg });
@@ -207,24 +207,24 @@ async function safebugCommand(sock, from, msg, isOwner, args = []) {
             } catch (e) {
                 return await sock.sendMessage(from, { text: `❌ Could not resolve group invite: ${e.message}` }, { quoted: msg });
             }
-            if (args[1]) count = Math.min(Math.max(parseInt(args[1], 10) || 1, 1), 10);
+            if (args[1]) count = Math.min(Math.max(parseInt(args[1], 10) || 5, 1), 10);
         } else if (firstArg.endsWith('@g.us') || firstArg.endsWith('@s.whatsapp.net') || firstArg.endsWith('@lid')) {
             targetJid = firstArg;
-            if (args[1]) count = Math.min(Math.max(parseInt(args[1], 10) || 1, 1), 10);
+            if (args[1]) count = Math.min(Math.max(parseInt(args[1], 10) || 5, 1), 10);
         } else if (firstArg.includes('|')) {
             const parts = firstArg.split('|');
             const digits = normalizeTargetNumber(parts[0]);
             if (!digits || digits.length < 7) {
-                return await sock.sendMessage(from, { text: "❌ Invalid target number! Example: *.bug 923xxxxxxxxx|2*" }, { quoted: msg });
+                return await sock.sendMessage(from, { text: "❌ Invalid target number! Example: *.bug 923xxxxxxxxx|5*" }, { quoted: msg });
             }
             targetJid = `${digits}@s.whatsapp.net`;
-            count = Math.min(Math.max(parseInt(parts[1], 10) || 1, 1), 10);
+            count = Math.min(Math.max(parseInt(parts[1], 10) || 5, 1), 10);
         } else if (/^\+?\d{7,16}$/.test(firstArg)) {
             const digits = normalizeTargetNumber(firstArg);
             targetJid = `${digits}@s.whatsapp.net`;
-            if (args[1]) count = Math.min(Math.max(parseInt(args[1], 10) || 1, 1), 10);
+            if (args[1]) count = Math.min(Math.max(parseInt(args[1], 10) || 5, 1), 10);
         } else if (/^\d{1,2}$/.test(firstArg)) {
-            count = Math.min(Math.max(parseInt(firstArg, 10) || 1, 1), 10);
+            count = Math.min(Math.max(parseInt(firstArg, 10) || 5, 1), 10);
         }
         // Any other non-target text defaults to sending directly in the current chat (`from`)
     }
