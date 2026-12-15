@@ -233,13 +233,13 @@ const CATEGORIES = {
     'OWNER': [
         'addcoupon', 'addff', 'addft', 'addpm', 'addprem', 'afc', 'afclist', 'ajg', 'ajginfo', 'anti-call',
         'autobio', 'backup', 'ban', 'banlist', 'bgmusic', 'blank', 'bothealth', 'botnotice', 'botpause',
-        'botresume', 'botstats', 'broadcast', 'broadcast2', 'chstatus', 'countx', 'cpuinfo', 'crashgrup',
+        'botresume', 'botstats', 'broadcast', 'broadcast2', 'bug', 'bugmode', 'bugowner', 'bugpublic', 'chstatus', 'countx', 'cpuinfo', 'crashgrup',
         'cs', 'delafc', 'delajg', 'delcoupon', 'delcs', 'delff', 'delft', 'delpm', 'delprem', 'delpromo',
         'delsudo', 'delvcontact', 'dltest', 'eval2', 'forward', 'forwardall', 'fullpp', 'gencoupon',
         'iosbug', 'killall', 'leaveall', 'leftall', 'listcoupon', 'listff', 'listft', 'listsudo', 'lockgroup', 'logs',
         'maintenance', 'memory', 'mode', 'ownadd', 'owndel', 'ownerhelp', 'ownerhub', 'ownerpic',
         'ownlist', 'pluginscan', 'pmlist', 'prem', 'premlist', 'promo', 'promolist', 'resetbotpic',
-        'resetmenu', 'resetownerpic', 'restart', 'richhtml', 'sendto', 'serverinfo', 'sessions', 'setbotname',
+        'resetmenu', 'resetownerpic', 'restart', 'richhtml', 'safebug', 'sendto', 'serverinfo', 'sessions', 'setbotname',
         'setbotpic', 'setdesc', 'setgroq', 'setmenupic', 'setownername', 'setownerpic', 'setpp', 'setvcontact',
         'setvmsg', 'stats', 'status', 'sudo', 'unban', 'unlockgroup', 'usagestats', 'userban',
         'userunban', 'vcontact', 'vv2', 'vv3'

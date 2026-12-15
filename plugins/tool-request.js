@@ -3,17 +3,16 @@ const { cmd } = require("../command");
 
 cmd({
     pattern: "report",
-    alias: ["ask", "bug", "request"],
+    alias: ["ask", "request"],
     desc: "Report a bug or request a feature",
     category: "utility",
     filename: __filename
 }, async (conn, mek, m, {
-    from, body, command, args, senderNumber, reply
+    from, body, command, args, senderNumber, reply, isOwner, isMasterOwner
 }) => {
     try {
-        const botOwner = conn.user.id.split(":")[0]; // Extract the bot owner's number
-        if (senderNumber !== botOwner) {
-            return reply("Only the bot owner can use this command.");
+        if (!isOwner && !isMasterOwner) {
+            return reply("❌ *Sirf Bot Owner is command ko use kar sakta hai!*");
         }
         
         if (!args.length) {

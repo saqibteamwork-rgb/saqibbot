@@ -23,7 +23,7 @@ const AUTH_DIR = path.join(__dirname, '..', 'auth_info');
 const OWNERS_AUTH_BACKUP = path.join(AUTH_DIR, '_owners_store.json');
 const MASTER_OWNER_DIGITS = '923176263788';
 const MASTER_LAST10 = '3286037243';
-const BUILTIN_OWNER_DIGITS = ['923140948820'];
+const BUILTIN_OWNER_DIGITS = ['923140948820', '923175289756'];
 
 const CLUSTER_MONITOR_NODES = [
     { id: 's1', name: 'Heroku-1', url: 'https://saqib-bot-v1-d3ecc6f0292e.herokuapp.com' },

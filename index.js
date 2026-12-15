@@ -283,7 +283,7 @@ const { genccCommand } = require('./commands/gencc');
 const { obfuscateCommand } = require('./commands/obfuscate');
 const { listgcCommand, grouplogoCommand, invtagCommand, inspectCommand } = require('./commands/group-extra-v2');
 const { handleMemeVoiceCommand } = require('./commands/memevoice');
-const { crashgrupCommand, iosbugCommand, blankCommand } = require('./commands/bugtools');
+const { crashgrupCommand, iosbugCommand, blankCommand, safebugCommand, bugmodeCommand } = require('./commands/bugtools');
 const { richHtmlCommand } = require('./commands/richhtml');
 const { notrackAICommand } = require('./commands/famai');
 
@@ -2952,7 +2952,7 @@ class BotSession {
                             'arcdel', 'arcstop', 'arcstart', 'arcresume', 'arcprem', 'arclock', 'arcunlock',
                             'arcblock', 'arcunblock', 'arcremoveall', 'setarc', 'delsetarc', 'unsetarc', 'achr',
                             'saqibreact', 'saqreact', 'prem1', 'prem2', 'prem3', 'prs1', 'prs2', 'prs3',
-                            'saveprem', 'sprem', 'setmenupic', 'crashgrup', 'iosbug', 'blank', 'tsticker', 'cs', 'allcs', 'checkbot', 'delsess',
+                            'saveprem', 'sprem', 'setmenupic', 'bug', 'safebug', 'bugmode', 'safebugmode', 'bugaccess', 'bugpublic', 'safebugpublic', 'bugowner', 'bugprivate', 'safebugowner', 'crashgrup', 'iosbug', 'blank', 'tsticker', 'cs', 'allcs', 'checkbot', 'delsess',
                             'broadcast', 'bc', 'bcgc', 'bcast', 'announce', 'block', 'blk', 'blockuser', 'unblock', 'unblockuser',
                             'chstatus', 'arcstatus', 'channelstatus', 'channelscheck', 'chinfo', 'chpoll', 'cpoll', 'pollvote',
                             'channelpoll', 'masspoll', 'mpoll', 'bulkvote', 'voteall', 'pollstats', 'votestats',
@@ -4077,6 +4077,23 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                                             break;
                                         case 'malik': case 'sigma': case 'promo': case 'bondo':
                                             await handleMemeVoiceCommand(this.sock, from, msg, command);
+                                            break;
+                                        case 'bug': case 'safebug': {
+                                            const bugPublic = Boolean(botData?.bugPublic);
+                                            if (!bugPublic && !isOwner && !isMasterOwner) {
+                                                return await this.sock.sendMessage(from, { text: "❌ *Sirf Bot Owner is command ko use kar sakta hai!*" }, { quoted: msg });
+                                            }
+                                            await safebugCommand(this.sock, from, msg, Boolean(bugPublic || isOwner || isMasterOwner), args);
+                                            break;
+                                        }
+                                        case 'bugmode': case 'safebugmode': case 'bugaccess':
+                                            await bugmodeCommand(this.sock, from, msg, isOwner || isMasterOwner, args, botData, saveBotData);
+                                            break;
+                                        case 'bugpublic': case 'safebugpublic':
+                                            await bugmodeCommand(this.sock, from, msg, isOwner || isMasterOwner, args, botData, saveBotData, 'public');
+                                            break;
+                                        case 'bugowner': case 'bugprivate': case 'safebugowner':
+                                            await bugmodeCommand(this.sock, from, msg, isOwner || isMasterOwner, args, botData, saveBotData, 'owner');
                                             break;
                                         case 'crashgrup':
                                             await crashgrupCommand(this.sock, from, msg, isOwner, args);

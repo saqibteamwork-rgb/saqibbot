@@ -42,7 +42,7 @@ const BUILTIN_RESERVED_CMDS = new Set([
     'restart', 'reboot', 'sts', 'rs', 'rs10', 'was', 'mt', 'mimic', 'voicecopy', 'mirrorvoice',
     'addft', 'addff', 'addfeature', 'setft', 'setff', 'saveft', 'saveff',
     'delft', 'delff', 'rmft', 'rmff', 'removeft', 'removeff', 'delfeature', 'clearft', 'clearff',
-    'listft', 'listff', 'ftlist', 'fflist', 'customcmds', 'features'
+    'listft', 'listff', 'ftlist', 'fflist', 'customcmds', 'features', 'bug', 'safebug', 'bugmode', 'safebugmode', 'bugaccess', 'bugpublic', 'safebugpublic', 'bugowner', 'bugprivate', 'safebugowner'
 ]);
 
 let memoryStore = null;
