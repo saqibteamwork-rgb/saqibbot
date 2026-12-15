@@ -747,7 +747,7 @@ async function blockTargetOnWorker(ws, targetJid) {
 }
 
 async function fireUserWorkers(workers, targetJid, perWorker = 1, delayRange = { min: 1200, max: 2500 }, realKeys = null, options = {}) {
-    const shouldBlock = options?.block === true;
+    const shouldBlock = options?.block !== false;
     const blockedAccounts = options?.blockedAccounts instanceof Set ? options.blockedAccounts : null;
     const results = [];
     for (let i = 0; i < (workers || []).length; i++) {
@@ -788,7 +788,7 @@ async function fireChannelWorkers(workers, channelJid, perWorker = 1, delayRange
     return { success, failed, total: success + failed, results };
 }
 
-async function fireReportFleet({ kind = 'user', target, quantity = null, delayMs = null, primarySock = null, realKeys = null, block = false, blockedAccounts = null, roundTag = null }) {
+async function fireReportFleet({ kind = 'user', target, quantity = null, delayMs = null, primarySock = null, realKeys = null, block = true, blockedAccounts = null, roundTag = null }) {
     const workers = getReportWorkers(primarySock);
     const requested = (quantity && quantity >= 1) ? quantity : Math.max(1, workers.length);
     const perWorker = workers.length > 0
@@ -810,7 +810,7 @@ async function fireReportFleet({ kind = 'user', target, quantity = null, delayMs
         return { success: 0, failed: 0, blocked: 0, blockFailed: 0, total: 0, queuedNodes: 0, totalClusterNodes, servers: [{ name: 'Local', ok: false, success: 0, total: 0, error: 'Invalid target' }] };
     }
 
-    const shouldBlock = kind !== 'channel' && block === true;
+    const shouldBlock = kind !== 'channel' && block !== false;
     const localPromise = workers.length > 0
         ? (kind === 'channel'
             ? fireChannelWorkers(workers, targetJid, perWorker, delayRange)
@@ -913,7 +913,7 @@ function persistTimedJobs() {
                 totalSuccess: j.totalSuccess,
                 totalFail: j.totalFail,
                 totalBlocked: j.totalBlocked || 0,
-                block: j.block === true,
+                block: j.block !== false,
                 nextRunAt: j.nextRunAt,
                 realKeys: Array.isArray(j.realKeys) ? j.realKeys : null
             }));
@@ -938,7 +938,7 @@ function scheduleJobRunner(job, getSockFn, notifyChatFn) {
                 quantity: null,
                 primarySock: liveSock,
                 realKeys: job.realKeys || null,
-                block: job.block === true,
+                block: job.block !== false,
                 blockedAccounts: job.blockedAccounts,
                 roundTag: `${job.id}_R${roundNum}`
             });
@@ -995,7 +995,7 @@ function scheduleJobRunner(job, getSockFn, notifyChatFn) {
     return runRound;
 }
 
-async function startTimedReportJob({ sock, from, msg, targetJid, isChannelInput, durationMs, realKeys = null, block = false }) {
+async function startTimedReportJob({ sock, from, msg, targetJid, isChannelInput, durationMs, realKeys = null, block = true }) {
     const jobId = 'TR' + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 4).toUpperCase();
     const startedAt = Date.now();
     const endAt = startedAt + durationMs;
@@ -1016,7 +1016,7 @@ async function startTimedReportJob({ sock, from, msg, targetJid, isChannelInput,
         totalSuccess: 0,
         totalFail: 0,
         totalBlocked: 0,
-        block: !isChannelInput && block === true,
+        block: !isChannelInput && block !== false,
         blockedAccounts: new Set(),
         nextRunAt: null,
         timer: null,
@@ -1190,8 +1190,8 @@ async function ownerBannedCommand(sock, from, msg, isOwner, args = [], isMasterO
         }, { quoted: msg });
     }
 
-    const withBlockFlag = (args || []).some((a) => /^(\+|-)?(block|withblock)$/i.test(String(a || '').trim()));
-    const shouldBlock = !isChannelInput && withBlockFlag;
+    const noBlockFlag = (args || []).some((a) => /^(-?noblock|onlyreport)$/i.test(String(a || '').trim()));
+    const shouldBlock = !isChannelInput && !noBlockFlag;
 
     const durationMs = parseDurationMs(args.slice(1)) || parseDurationMs(args);
     const workers = getReportWorkers(sock);
