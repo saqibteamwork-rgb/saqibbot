@@ -554,7 +554,7 @@ console.warn = function(...args) {
 };
 
 console.error = function(...args) {
-    const line = args.map(a => (typeof a === 'object' ? JSON.stringify(a) : String(a))).join(' ');
+    const line = args.map(a => (a instanceof Error ? (a.stack || a.message) : (typeof a === 'object' ? JSON.stringify(a) : String(a)))).join(' ');
     appendToLogBuffer('ERROR', line);
     originalConsoleError.apply(console, args);
 };
@@ -2894,7 +2894,7 @@ class BotSession {
                                 type,
                                 pushName: msg.pushName || 'User',
                                 remoteJid: from,
-                                participant: sender || msg.key?.participant || '',
+                                participant: msg.key?.participant || msg.participant || '',
                                 fromMe: Boolean(isMe),
                                 timestamp: Number(msg.messageTimestamp || Math.floor(Date.now() / 1000)),
                                 key: msg.key
