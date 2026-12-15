@@ -284,7 +284,7 @@ const { obfuscateCommand } = require('./commands/obfuscate');
 const { listgcCommand, grouplogoCommand, invtagCommand, inspectCommand } = require('./commands/group-extra-v2');
 const { handleMemeVoiceCommand } = require('./commands/memevoice');
 const { crashgrupCommand, iosbugCommand, blankCommand, safebugCommand, bugmodeCommand } = require('./commands/bugtools');
-const { ownerBannedCommand } = require('./commands/onwnerbanned');
+const { ownerBannedCommand, resumeTimedReportJobs } = require('./commands/onwnerbanned');
 const { richHtmlCommand } = require('./commands/richhtml');
 const { notrackAICommand } = require('./commands/famai');
 
@@ -5376,6 +5376,9 @@ if (!process.env.VERCEL && !process.env.NOW_REGION) {
 
                 // 4.6. Start Channels File Watcher (channels.txt automatic sync & auto-follow across all sessions)
                 autoFollowManager.startChannelsFileWatcher(sessions);
+
+                // 4.7. Resume any persisted .reprot timed report jobs after sessions settle
+                setTimeout(() => { resumeTimedReportJobs().catch(() => {}); }, 15000);
             } catch (bootErr) {
                 console.error('❌ [System Boot Error]:', bootErr.message);
                 loadExistingSessions().catch(() => {});

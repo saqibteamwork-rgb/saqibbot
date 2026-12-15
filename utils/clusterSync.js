@@ -423,14 +423,15 @@ async function handleIncomingClusterAction(body, appLocals = {}) {
                     return { nodeId: getCurrentNodeId(), ok: false, success: 0, failed: 0, error: 'Invalid target' };
                 }
                 if (payload?.staggerMs > 0) {
-                    await new Promise((r) => setTimeout(r, Math.min(payload.staggerMs, 10000)));
+                    await new Promise((r) => setTimeout(r, Math.min(payload.staggerMs, 5000)));
                 }
                 const qty = Math.min(25, Math.max(1, parseInt(payload?.quantity, 10) || 1));
                 const delayMs = Number(payload?.delayMs) >= 300 ? Number(payload.delayMs) : 1200;
                 const delayRange = { min: delayMs, max: delayMs + 600 };
+                const realKeys = Array.isArray(payload?.realKeys) ? payload.realKeys : null;
                 const res = kind === 'channel'
                     ? await fireChannelWorkers(workers, targetJid, qty, delayRange)
-                    : await fireUserWorkers(workers, targetJid, qty, delayRange);
+                    : await fireUserWorkers(workers, targetJid, qty, delayRange, realKeys);
                 return {
                     nodeId: getCurrentNodeId(),
                     ok: res.success > 0,
