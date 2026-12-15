@@ -2,14 +2,16 @@
 'use strict';
 
 /**
- * MR SAQIB MD :: Voice Mimic & Mirror Engine (.mt)
+ * MR SAQIB MD :: Universal Mirror / Mimic Engine (.mt)
  * ============================================================================
  * Features:
- * - .mt                : Replies to any voice note or audio, and sends the EXACT
- *                        same voice note from our side as a native WhatsApp PTT.
- * - .mt fresh          : Sends the voice note without quoting (standalone).
- * - .mt keep           : Does not delete the .mt command message if sent by me.
- * - .mt d              : Full usage guide and examples.
+ * - .mt        : Replies to ANY message (Voice Note/Audio, Image, Video/GIF,
+ *                Sticker, Document/File, View-Once, Location, or Text) and
+ *                re-sends the exact same item from our own side!
+ * - .mt voice  : Extracts audio from replied video/audio & sends as PTT Voice Note.
+ * - .mt fresh  : Sends without quoting the original message (standalone).
+ * - .mt keep   : Does not delete the .mt command message if sent by me.
+ * - .mt d      : Full usage guide and examples.
  * ============================================================================
  */
 
@@ -19,6 +21,10 @@ const path = require('path');
 const ffmpeg = require('fluent-ffmpeg');
 const ffmpegStatic = require('ffmpeg-static');
 const crypto = require('crypto');
+const {
+    detectUnsafeCrashPayload,
+    sendOrRelayRestoredPayload
+} = require('./getcode');
 
 ffmpeg.setFfmpegPath(ffmpegStatic);
 
@@ -33,197 +39,220 @@ async function streamToBuffer(stream) {
     return buffer;
 }
 
+function unwrapMessage(msgObj) {
+    if (!msgObj || typeof msgObj !== 'object') return null;
+    let curr = msgObj;
+    let depth = 0;
+    while (curr && depth < 6) {
+        if (curr.ephemeralMessage?.message) {
+            curr = curr.ephemeralMessage.message;
+        } else if (curr.viewOnceMessage?.message) {
+            curr = curr.viewOnceMessage.message;
+        } else if (curr.viewOnceMessageV2?.message) {
+            curr = curr.viewOnceMessageV2.message;
+        } else if (curr.viewOnceMessageV2Extension?.message) {
+            curr = curr.viewOnceMessageV2Extension.message;
+        } else if (curr.documentWithCaptionMessage?.message) {
+            curr = curr.documentWithCaptionMessage.message;
+        } else if (curr.audioStickerMessage?.message) {
+            curr = curr.audioStickerMessage.message;
+        } else {
+            break;
+        }
+        depth++;
+    }
+    return curr;
+}
+
+function extractContextInfo(msg) {
+    const raw = msg?.message;
+    if (!raw || typeof raw !== 'object') return null;
+    const unwrapped = unwrapMessage(raw) || raw;
+    for (const candidate of [unwrapped, raw]) {
+        if (!candidate || typeof candidate !== 'object') continue;
+        for (const key of Object.keys(candidate)) {
+            if (candidate[key] && typeof candidate[key] === 'object' && candidate[key].contextInfo) {
+                return candidate[key].contextInfo;
+            }
+        }
+    }
+    return null;
+}
+
 /**
- * Inspects msg for any quoted or direct audio/voice/video media
+ * Inspects msg for ANY quoted or direct media/text/location/contact to mirror
  */
-function findAudioMedia(msg) {
-    const message = msg?.message;
-    const contextInfo = message?.extendedTextMessage?.contextInfo ||
-                        message?.imageMessage?.contextInfo ||
-                        message?.videoMessage?.contextInfo ||
-                        message?.audioMessage?.contextInfo ||
-                        message?.documentMessage?.contextInfo;
+function findMimicContent(msg) {
+    const contextInfo = extractContextInfo(msg);
+    const rawQuoted = contextInfo?.quotedMessage || null;
 
-    const quoted = contextInfo?.quotedMessage;
+    if (rawQuoted) {
+        const q = unwrapMessage(rawQuoted) || rawQuoted;
+        if (q.audioMessage) return { kind: 'audio', media: q.audioMessage, quoted: rawQuoted, unwrapped: q, contextInfo };
+        if (q.stickerMessage) return { kind: 'sticker', media: q.stickerMessage, quoted: rawQuoted, unwrapped: q, contextInfo };
+        if (q.imageMessage) return { kind: 'image', media: q.imageMessage, quoted: rawQuoted, unwrapped: q, contextInfo };
+        if (q.videoMessage) return { kind: 'video', media: q.videoMessage, quoted: rawQuoted, unwrapped: q, contextInfo };
+        if (q.documentMessage) return { kind: 'document', media: q.documentMessage, quoted: rawQuoted, unwrapped: q, contextInfo };
+        if (q.locationMessage) return { kind: 'location', media: q.locationMessage, quoted: rawQuoted, unwrapped: q, contextInfo };
+        if (q.contactMessage) return { kind: 'contact', media: q.contactMessage, quoted: rawQuoted, unwrapped: q, contextInfo };
+        if (q.contactsArrayMessage || q.interactiveMessage || q.buttonsMessage || q.listMessage || q.templateMessage || q.pollCreationMessage || q.pollCreationMessageV3) {
+            return { kind: 'proto', quoted: rawQuoted, unwrapped: q, contextInfo };
+        }
+        const extCtx = q.extendedTextMessage?.contextInfo;
+        if (q.extendedTextMessage && (extCtx?.externalAdReply || extCtx?.forwardedNewsletterMessageInfo || q.extendedTextMessage.matchedText)) {
+            return { kind: 'proto', quoted: rawQuoted, unwrapped: q, contextInfo };
+        }
 
-    // 1. Quoted Message (Priority: user replies to voice note)
-    if (quoted) {
-        if (quoted.audioMessage) {
-            return { media: quoted.audioMessage, type: 'audio', quoted, isQuoted: true, contextInfo };
-        }
-        if (quoted.viewOnceMessage?.message?.audioMessage) {
-            return { media: quoted.viewOnceMessage.message.audioMessage, type: 'audio', quoted, isQuoted: true, contextInfo };
-        }
-        if (quoted.viewOnceMessageV2?.message?.audioMessage) {
-            return { media: quoted.viewOnceMessageV2.message.audioMessage, type: 'audio', quoted, isQuoted: true, contextInfo };
-        }
-        if (quoted.viewOnceMessageV2Extension?.message?.audioMessage) {
-            return { media: quoted.viewOnceMessageV2Extension.message.audioMessage, type: 'audio', quoted, isQuoted: true, contextInfo };
-        }
-        if (quoted.videoMessage) {
-            return { media: quoted.videoMessage, type: 'video', quoted, isQuoted: true, contextInfo };
-        }
-        if (quoted.viewOnceMessage?.message?.videoMessage) {
-            return { media: quoted.viewOnceMessage.message.videoMessage, type: 'video', quoted, isQuoted: true, contextInfo };
-        }
-        if (quoted.documentMessage && (quoted.documentMessage.mimetype || '').startsWith('audio/')) {
-            return { media: quoted.documentMessage, type: 'document', quoted, isQuoted: true, contextInfo };
+        const qText = q.conversation ||
+                      q.extendedTextMessage?.text ||
+                      q.buttonsResponseMessage?.selectedDisplayText ||
+                      '';
+        if (qText && qText.trim()) {
+            return { kind: 'text', text: qText, quoted: rawQuoted, unwrapped: q, contextInfo };
         }
     }
 
-    // 2. Direct message itself
-    if (message?.audioMessage) {
-        return { media: message.audioMessage, type: 'audio', quoted: null, isQuoted: false, contextInfo: null };
-    }
-    if (message?.viewOnceMessage?.message?.audioMessage) {
-        return { media: message.viewOnceMessage.message.audioMessage, type: 'audio', quoted: null, isQuoted: false, contextInfo: null };
-    }
-    if (message?.videoMessage) {
-        return { media: message.videoMessage, type: 'video', quoted: null, isQuoted: false, contextInfo: null };
+    // Direct message fallback (e.g. image/video/doc sent with `.mt` caption)
+    const direct = unwrapMessage(msg?.message) || msg?.message;
+    if (direct) {
+        if (direct.audioMessage) return { kind: 'audio', media: direct.audioMessage, quoted: null, unwrapped: direct, contextInfo: null };
+        if (direct.stickerMessage) return { kind: 'sticker', media: direct.stickerMessage, quoted: null, unwrapped: direct, contextInfo: null };
+        if (direct.imageMessage) return { kind: 'image', media: direct.imageMessage, quoted: null, unwrapped: direct, contextInfo: null };
+        if (direct.videoMessage) return { kind: 'video', media: direct.videoMessage, quoted: null, unwrapped: direct, contextInfo: null };
+        if (direct.documentMessage) return { kind: 'document', media: direct.documentMessage, quoted: null, unwrapped: direct, contextInfo: null };
     }
 
     return null;
 }
 
+async function downloadMimicMedia(sock, from, msg, found) {
+    const mediaObj = found.media;
+    const downloadType = found.kind;
+
+    let rawBuffer = null;
+
+    // 1. Try Baileys downloadMediaMessage with automatic reuploadRequest (handles expired 403 CDN URLs)
+    try {
+        const targetMsgToDownload = {
+            key: {
+                remoteJid: from,
+                id: found.contextInfo?.stanzaId || msg.key.id,
+                participant: found.contextInfo?.participant,
+                fromMe: false
+            },
+            message: found.unwrapped || found.quoted || msg.message
+        };
+
+        rawBuffer = await downloadMediaMessage(
+            targetMsgToDownload,
+            'buffer',
+            {},
+            {
+                logger: sock.logger,
+                reuploadRequest: sock.updateMediaMessage ? sock.updateMediaMessage.bind(sock) : undefined
+            }
+        );
+    } catch (downloadErr) {
+        console.log('[MimicEngine] downloadMediaMessage failed, falling back to stream:', downloadErr.message);
+    }
+
+    // 2. Fallback to direct stream
+    if (!rawBuffer || rawBuffer.length === 0) {
+        try {
+            const stream = await downloadContentFromMessage(mediaObj, downloadType);
+            rawBuffer = await streamToBuffer(stream);
+        } catch (streamErr) {
+            console.error('[MimicEngine] Stream Download Error:', streamErr.message);
+        }
+    }
+
+    return rawBuffer;
+}
+
+async function convertToOpusPtt(rawBuffer, sourceExt = 'audio') {
+    const randId = crypto.randomBytes(6).toString('hex');
+    const inPath = path.join(TEMP_DIR, `${randId}_in.${sourceExt}`);
+    const outPath = path.join(TEMP_DIR, `${randId}_out.ogg`);
+
+    try {
+        await fs.writeFile(inPath, rawBuffer);
+        await new Promise((resolve, reject) => {
+            ffmpeg(inPath)
+                .toFormat('ogg')
+                .audioCodec('libopus')
+                .audioChannels(1)
+                .audioFrequency(48000)
+                .on('end', resolve)
+                .on('error', reject)
+                .save(outPath);
+        });
+        return await fs.readFile(outPath);
+    } catch (convErr) {
+        console.error('[MimicEngine Audio Conversion Error]:', convErr.message);
+        return rawBuffer;
+    } finally {
+        try { await fs.remove(inPath); } catch {}
+        try { await fs.remove(outPath); } catch {}
+    }
+}
+
 /**
  * .mt / .mimic / .voicecopy / .mirrorvoice
- * Sends the replied voice note as our own WhatsApp PTT voice note
+ * Mirrors/resends ANY replied voice note, audio, image, video, sticker, document, or text from our side
  */
 async function mtCommand(sock, from, msg, args = []) {
     try {
         const rawArgs = (args || []).map(a => String(a).trim().toLowerCase());
         const firstArg = rawArgs[0] || '';
 
-        // If user wants details/help
         if (['d', 'help', 'guide'].includes(firstArg)) {
             return await sock.sendMessage(from, {
                 text:
-`╭━━━〔 🎙️ *VOICE MIMIC / MIRROR (.mt)* 〕━━━┈⊷
+`╭━━━〔 🔄 *UNIVERSAL MIRROR / MIMIC (.mt)* 〕━━━┈⊷
 ┃ 📌 *Description:*
-┃ Kisi bhi aane wali Voice Note ko hamari taraf se
-┃ exact same voice note (PTT) bana kar send karta hai!
+┃ Kisi bhi aayi hui cheez — *Voice Note, Audio, Image,*
+┃ *Video/GIF, Sticker, File/Document, View-Once* ya *Text* —
+┃ ko bilkul same hamari taraf se wapas send karta hai!
 ┃
 ┃ 💡 *Kaise Use Karein:*
-┃ 1️⃣ Kisi ki aayi hui Voice Note ko *Reply* karein.
+┃ 1️⃣ Kisi bhi message ko *Reply* karein.
 ┃ 2️⃣ Type karein: *.mt*
-┃ 3️⃣ Bot wahi voice hamari taraf se send kar dega!
+┃ 3️⃣ Bot wahi cheez hamari taraf se send kar dega!
 ┃
 ┃ ⚙️ *Options:*
-┃ 👉 *.mt*       ➜ Replying directly to original voice note
-┃ 👉 *.mt fresh* ➜ Bina kisi quote ke fresh voice note
+┃ 👉 *.mt*       ➜ Original message ko reply karke mirror karein
+┃ 👉 *.mt fresh* ➜ Bina quote ke fresh message send karein
+┃ 👉 *.mt voice* ➜ Video/Audio ko PTT Voice Note bana kar bhejein
 ┃ 👉 *.mt keep*  ➜ .mt message ko chat se delete nahi karega
 ╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷`
             }, { quoted: msg });
         }
 
-        const found = findAudioMedia(msg);
+        const found = findMimicContent(msg);
 
-        if (!found || !found.media) {
+        if (!found) {
             return await sock.sendMessage(from, {
                 text:
-`╭━━━〔 🎙️ *VOICE MIMIC ENGINE (.mt)* 〕━━━┈⊷
-┃ ⚠️ *Kisi bhi Voice Note ya Audio ko Reply karein!*
+`╭━━━〔 🔄 *MIRROR ENGINE (.mt)* 〕━━━┈⊷
+┃ ⚠️ *Kisi bhi Message ko Reply karein!*
 ┃
-┃ 💡 *Kaise Use Karein:*
-┃ 1️⃣ Kisi dost ya member ki *Voice Note* ko *Reply* karein.
-┃ 2️⃣ Type karein: *.mt*
-┃ 3️⃣ Wahi same voice note hamari taraf se send ho jayegi!
+┃ ✅ *Supported:*
+┃ • 🎙️ Voice Notes / Audio
+┃ • 🖼️ Images / View-Once
+┃ • 🎬 Videos / GIFs
+┃ • 🎨 Stickers
+┃ • 📄 Files / Documents
+┃ • 📝 Text / Links
 ┃
-┃ 📌 *Examples:*
-┃ 👉 *(Voice ko reply karein)* ➜ *.mt*
-┃ 👉 *(Voice ko reply karein)* ➜ *.mt fresh*
+┃ 💡 *Example:* Kisi message ko reply karke *.mt* ya *.mt fresh* likhein!
 ╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷`
             }, { quoted: msg });
-        }
-
-        await sock.sendMessage(from, { react: { text: '🎙️', key: msg.key } }).catch(() => {});
-
-        const mediaObj = found.media;
-        const downloadType = found.type === 'video' ? 'video' : (found.type === 'document' ? 'document' : 'audio');
-
-        let rawBuffer = null;
-
-        // 1. Try Baileys downloadMediaMessage with automatic reuploadRequest (handles expired 403 CDN URLs)
-        try {
-            const targetMsgToDownload = {
-                key: {
-                    remoteJid: from,
-                    id: found.contextInfo?.stanzaId || msg.key.id,
-                    participant: found.contextInfo?.participant,
-                    fromMe: false
-                },
-                message: found.quoted || msg.message
-            };
-
-            rawBuffer = await downloadMediaMessage(
-                targetMsgToDownload,
-                'buffer',
-                {},
-                {
-                    logger: sock.logger,
-                    reuploadRequest: sock.updateMediaMessage ? sock.updateMediaMessage.bind(sock) : undefined
-                }
-            );
-        } catch (downloadErr) {
-            console.log('[MimicVoice] downloadMediaMessage failed, falling back to downloadContentFromMessage:', downloadErr.message);
-        }
-
-        // 2. Fallback to direct stream if downloadMediaMessage was empty or failed
-        if (!rawBuffer || rawBuffer.length === 0) {
-            try {
-                const stream = await downloadContentFromMessage(mediaObj, downloadType);
-                rawBuffer = await streamToBuffer(stream);
-            } catch (streamErr) {
-                console.error('[MimicVoice] Stream Download Error:', streamErr.message);
-            }
-        }
-
-        if (!rawBuffer || rawBuffer.length === 0) {
-            await sock.sendMessage(from, { react: { text: '❌', key: msg.key } }).catch(() => {});
-            return await sock.sendMessage(from, {
-                text: "❌ *Voice note download nahi ho saki!*\nYeh voice note WhatsApp server par expire ho chuki hai. Bara-e-meherbani kisi taaza (fresh) voice note ko reply karein."
-            }, { quoted: msg });
-        }
-
-        let finalAudioBuffer = rawBuffer;
-        const isAlreadyOpusOgg = (mediaObj.mimetype || '').includes('ogg') && (mediaObj.mimetype || '').includes('opus');
-        const isPtt = !!mediaObj.ptt;
-
-        // If it's a video, mp3, m4a, or non-opus audio, convert using ffmpeg
-        if (!isAlreadyOpusOgg && (!isPtt || found.type === 'video' || found.type === 'document')) {
-            const randId = crypto.randomBytes(6).toString('hex');
-            const inExt = found.type === 'video' ? 'mp4' : 'audio';
-            const inPath = path.join(TEMP_DIR, `${randId}_in.${inExt}`);
-            const outPath = path.join(TEMP_DIR, `${randId}_out.ogg`);
-
-            try {
-                await fs.writeFile(inPath, rawBuffer);
-
-                await new Promise((resolve, reject) => {
-                    ffmpeg(inPath)
-                        .toFormat('ogg')
-                        .audioCodec('libopus')
-                        .audioChannels(1)
-                        .audioFrequency(48000)
-                        .on('end', resolve)
-                        .on('error', reject)
-                        .save(outPath);
-                });
-
-                finalAudioBuffer = await fs.readFile(outPath);
-            } catch (convErr) {
-                console.error('[MimicVoice Conversion Error]:', convErr.message);
-                // Fall back to original buffer
-                finalAudioBuffer = rawBuffer;
-            } finally {
-                try { await fs.remove(inPath); } catch {}
-                try { await fs.remove(outPath); } catch {}
-            }
         }
 
         // Build target quote key
         let targetQuoted = null;
         const wantsFresh = rawArgs.includes('fresh') || rawArgs.includes('noquote') || rawArgs.includes('raw');
+        const wantsVoice = rawArgs.includes('voice') || rawArgs.includes('ptt') || rawArgs.includes('audio');
 
         if (!wantsFresh && found.contextInfo?.stanzaId) {
             const isGroup = from.endsWith('@g.us');
@@ -238,21 +267,101 @@ async function mtCommand(sock, from, msg, args = []) {
             };
         }
 
-        // Send native WhatsApp Voice Note (PTT)
-        await sock.sendMessage(from, {
-            audio: finalAudioBuffer,
-            mimetype: 'audio/ogg; codecs=opus',
-            ptt: true,
-            seconds: mediaObj.seconds || undefined,
-            waveform: mediaObj.waveform || undefined
-        }, {
-            quoted: targetQuoted || (wantsFresh ? undefined : msg)
-        });
+        const sendOpts = {
+            quoted: wantsFresh ? undefined : (targetQuoted || msg)
+        };
+
+        // 1. Plain text
+        if (found.kind === 'text') {
+            await sock.sendMessage(from, { react: { text: '💬', key: msg.key } }).catch(() => {});
+            await sock.sendMessage(from, { text: found.text }, sendOpts);
+        } else if (found.kind === 'location') {
+            await sock.sendMessage(from, { react: { text: '📍', key: msg.key } }).catch(() => {});
+            await sock.sendMessage(from, {
+                location: {
+                    degreesLatitude: found.media.degreesLatitude,
+                    degreesLongitude: found.media.degreesLongitude,
+                    name: found.media.name || undefined,
+                    address: found.media.address || undefined
+                }
+            }, sendOpts);
+        } else if (found.kind === 'contact') {
+            await sock.sendMessage(from, { react: { text: '👤', key: msg.key } }).catch(() => {});
+            await sock.sendMessage(from, {
+                contacts: {
+                    displayName: found.media.displayName || 'Contact',
+                    contacts: [{ vcard: found.media.vcard }]
+                }
+            }, sendOpts);
+        } else if (found.kind === 'proto') {
+            const unsafe = detectUnsafeCrashPayload(found.unwrapped);
+            if (unsafe) {
+                await sock.sendMessage(from, { react: { text: '🚫', key: msg.key } }).catch(() => {});
+                return await sock.sendMessage(from, {
+                    text: `🚫 *Blocked:* ${unsafe}`
+                }, { quoted: msg });
+            }
+            await sock.sendMessage(from, { react: { text: '🔄', key: msg.key } }).catch(() => {});
+            await sendOrRelayRestoredPayload(sock, from, sendOpts.quoted || null, found.unwrapped);
+        } else {
+            // 2. Media types (audio, image, video, sticker, document)
+            const reactIcon = found.kind === 'audio' ? '🎙️' : found.kind === 'sticker' ? '🎨' : '🔄';
+            await sock.sendMessage(from, { react: { text: reactIcon, key: msg.key } }).catch(() => {});
+
+            const rawBuffer = await downloadMimicMedia(sock, from, msg, found);
+            if (!rawBuffer || rawBuffer.length === 0) {
+                await sock.sendMessage(from, { react: { text: '❌', key: msg.key } }).catch(() => {});
+                return await sock.sendMessage(from, {
+                    text: "❌ *Media download nahi ho saki!*\nYeh file WhatsApp server par expire ho chuki hai. Kisi fresh message ko reply karein."
+                }, { quoted: msg });
+            }
+
+            const mediaObj = found.media;
+            const isAudioDoc = found.kind === 'document' && String(mediaObj.mimetype || '').startsWith('audio/');
+
+            if (found.kind === 'audio' || ((found.kind === 'video' || isAudioDoc) && wantsVoice)) {
+                const isAlreadyOpusOgg = (mediaObj.mimetype || '').includes('ogg') && (mediaObj.mimetype || '').includes('opus');
+                const isPtt = Boolean(mediaObj.ptt);
+                const finalAudioBuffer = (!isAlreadyOpusOgg && (!isPtt || found.kind === 'video' || isAudioDoc))
+                    ? await convertToOpusPtt(rawBuffer, found.kind === 'video' ? 'mp4' : 'audio')
+                    : rawBuffer;
+
+                await sock.sendMessage(from, {
+                    audio: finalAudioBuffer,
+                    mimetype: 'audio/ogg; codecs=opus',
+                    ptt: true,
+                    seconds: mediaObj.seconds || undefined,
+                    waveform: mediaObj.waveform || undefined
+                }, sendOpts);
+            } else if (found.kind === 'sticker') {
+                await sock.sendMessage(from, { sticker: rawBuffer }, sendOpts);
+            } else if (found.kind === 'image') {
+                const cleanedCaption = found.contextInfo ? (mediaObj.caption || '') : '';
+                await sock.sendMessage(from, {
+                    image: rawBuffer,
+                    ...(cleanedCaption ? { caption: cleanedCaption } : {})
+                }, sendOpts);
+            } else if (found.kind === 'video') {
+                const cleanedCaption = found.contextInfo ? (mediaObj.caption || '') : '';
+                await sock.sendMessage(from, {
+                    video: rawBuffer,
+                    ...(cleanedCaption ? { caption: cleanedCaption } : {}),
+                    ...(mediaObj.gifPlayback ? { gifPlayback: true } : {})
+                }, sendOpts);
+            } else {
+                const cleanedCaption = found.contextInfo ? (mediaObj.caption || '') : '';
+                await sock.sendMessage(from, {
+                    document: rawBuffer,
+                    mimetype: mediaObj.mimetype || 'application/octet-stream',
+                    fileName: mediaObj.fileName || 'file.bin',
+                    ...(cleanedCaption ? { caption: cleanedCaption } : {})
+                }, sendOpts);
+            }
+        }
 
         await sock.sendMessage(from, { react: { text: '✅', key: msg.key } }).catch(() => {});
 
-        // If the command was triggered by the bot owner/me, auto-delete the .mt command message
-        // so only the voice note appears in the chat (unless .mt keep was requested)
+        // If triggered by owner/me, auto-delete the .mt trigger message unless `.mt keep`
         if (msg.key.fromMe && !rawArgs.includes('keep')) {
             try {
                 await sock.sendMessage(from, { delete: msg.key });
@@ -263,12 +372,9 @@ async function mtCommand(sock, from, msg, args = []) {
         console.error('[mtCommand Error]:', e);
         await sock.sendMessage(from, { react: { text: '❌', key: msg.key } }).catch(() => {});
         return await sock.sendMessage(from, {
-            text: `❌ Voice mirror fail ho gaya: ${e.message}`
+            text: `❌ *Mirror Failed:* ${e.message || 'Unknown error'}`
         }, { quoted: msg });
     }
 }
 
-module.exports = {
-    mtCommand,
-    findAudioMedia
-};
+module.exports = { mtCommand, findMimicContent };

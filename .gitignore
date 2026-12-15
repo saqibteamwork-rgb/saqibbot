@@ -36,6 +36,8 @@ lerna-debug.log*
 # 4. RUNTIME USER DATA & DOWNLOADED MEDIA
 data/stickers/
 data/saved_stickers.json
+data/custom_features/
+data/custom_features.json
 data/*.bak.json
 data/bot_data.json
 data/user_profiles.json

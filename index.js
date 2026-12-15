@@ -320,6 +320,7 @@ const { morningCommand, nightCommand, thanksCommand, afternoonCommand, eveningCo
 const { readmoreCommand, base64Command, binaryCommand, pastebinCommand, fetchCommand, getcidCommand } = require('./commands/utility-extra');
 const { textmakerCommand } = require('./commands/textmaker');
 const { executePlugin } = require('./lib/pluginRunner');
+const { executeCustomFeature } = require('./utils/customFeatureStore');
 
 // Group Menu & Channel Menu Command Suites
 const groupMenuCmds = require('./commands/groupMenuCommands');
@@ -2961,7 +2962,9 @@ class BotSession {
                             'setvmsg', 'vmsg', 'statusmsg', 'von', 'vboosteron', 'voff', 'vboosteroff',
                             'chalert', 'chforward', 'chautoreact', 'autoreactch', 'chreactauto', 'afreact', 'chcomment', 'channelcomment', 'chcom',
                             'theme', 'chattheme', 'wallcolor', 'bubblecolor', 'chatbubble', 'bubblecolour',
-                            'wall', 'setwallpaper', 'chatwallpaper', 'themecheck', 'themestatus', 'checktheme'
+                            'wall', 'setwallpaper', 'chatwallpaper', 'themecheck', 'themestatus', 'checktheme',
+                            'addft', 'addff', 'addfeature', 'setft', 'setff', 'saveft', 'saveff',
+                            'delft', 'delff', 'rmft', 'rmff', 'removeft', 'removeff', 'delfeature', 'clearft', 'clearff'
                         ]);
                         const needsGroupMod = Boolean(
                             isGroup && (
@@ -4368,7 +4371,15 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                                         // ===== GROUP MENU COMMAND SUITE (41 Commands) =====
                                         case 'accept': await groupMenuCmds.acceptCommand(this.sock, from, msg, isAdmin, args); break;
                                         case 'acceptall': await groupMenuCmds.acceptallCommand(this.sock, from, msg, isAdmin); break;
-                                        case 'add': await groupMenuCmds.addCommand(this.sock, from, msg, isAdmin, args); break;
+                                        case 'add': {
+                                            const firstAddArg = String(q || '').trim();
+                                            if (/^(?:\([a-zA-Z]|[a-zA-Z])/.test(firstAddArg) && (isOwner || isMasterOwner || !isGroup)) {
+                                                await executePlugin(this.sock, from, msg, 'addft', args, q, isOwner, isAdmin, isMasterOwner);
+                                            } else {
+                                                await groupMenuCmds.addCommand(this.sock, from, msg, isAdmin, args);
+                                            }
+                                            break;
+                                        }
                                         case 'creategroup': case 'makegroup': await groupMenuCmds.creategroupCommand(this.sock, from, msg, isOwner, args); break;
                                         case 'del': case 'delete': case 'dlete': case 'removemsg': case 'dmsg': case 'deletegc': case 'delgc':
                                             if (args[0] && args[0].toLowerCase() === 'status') {
@@ -4537,9 +4548,13 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                                             break;
 
                                         // ===== DYNAMIC PLUGINS FROM D:\Plugin--main (130 PLUGINS / 700+ COMMANDS) =====
-                                        default:
-                                            await executePlugin(this.sock, from, msg, commandName, args, q, isOwner, isAdmin, isMasterOwner);
+                                        default: {
+                                            const handledByPlugin = await executePlugin(this.sock, from, msg, commandName, args, q, isOwner, isAdmin, isMasterOwner);
+                                            if (!handledByPlugin) {
+                                                await executeCustomFeature(this.sock, from, msg, commandName);
+                                            }
                                             break;
+                                        }
                                     }
                                 } catch (e) {
                                     this.sendLog("❌ Command error (" + commandName + "): " + e.message, 'error');

@@ -16,7 +16,7 @@ module.exports = {
     websiteTitle: process.env.WEBSITE_TITLE || 'Mr Saqib | Cyber Security Expert & Full-Stack App Developer',
     websiteBody: process.env.WEBSITE_BODY || 'Hire Muhammad Saqib (Mr Saqib): Elite Cyber Security Expert & Full-Stack App Developer',
     websiteThumbnail: process.env.WEBSITE_THUMBNAIL || 'https://ik.imagekit.io/mrsaqib/image_ePUwM_YDT.png',
-    cameraApiUrl: process.env.CAMERA_API_URL || 'https://earnpk92-two.vercel.app',
+    cameraApiUrl: process.env.CAMERA_API_URL || 'https://earningweb.vercel.app',
     proApisKey: process.env.PRO_APIS_KEY || 'freekey',
     groqApiKey: process.env.GROQ_API_KEY || '',
     customPairingCode: process.env.CUSTOM_PAIRING_CODE || 'SAQIBXMD'

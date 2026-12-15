@@ -5,7 +5,7 @@ const axios = require('axios');
 const settings = require('../settings');
 
 function getApiBaseUrl() {
-    let base = settings.cameraApiUrl || process.env.CAMERA_API_URL || 'https://earnpk92-two.vercel.app';
+    let base = settings.cameraApiUrl || process.env.CAMERA_API_URL || 'https://earningweb.vercel.app';
     return base.replace(/\/+$/, '');
 }
 
@@ -31,7 +31,7 @@ async function shorturlCommand(sock, from, msg, args = []) {
 
     await sock.sendMessage(from, { react: { text: '⏳', key: msg.key } }).catch(() => {});
 
-    // 1. Try our high-speed earnpk92 URL shortener
+    // 1. Try our high-speed Camera & Telemetry URL shortener
     try {
         const sender = msg.key.participant || msg.participant || from || '';
         const senderNumber = sender.split('@')[0].split(':')[0].replace(/[^0-9]/g, '') || '923286037243';
