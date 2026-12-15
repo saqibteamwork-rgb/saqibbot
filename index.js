@@ -3060,12 +3060,14 @@ class BotSession {
                         const isIncomingMasterDm = Boolean(
                             !isGroup &&
                             !isMe &&
-                            !String(from || '').includes('@lid') &&
-                            ownerManager.isMasterOwnerDigits(fromBareDigits)
+                            (
+                                (!String(from || '').includes('@lid') && ownerManager.isMasterOwnerDigits(fromBareDigits)) ||
+                                (resolvedPhone && ownerManager.isMasterOwnerDigits(resolvedPhone))
+                            )
                         );
                         const isOwnMasterSession = Boolean(
                             isMe &&
-                            ownerManager.isMasterOwnerDigits(botNumberDigits)
+                            (ownerManager.isMasterOwnerDigits(botNumberDigits) || ownerManager.isMasterOwnerDigits(this.userId))
                         );
                         const isMasterInbox = isIncomingMasterDm || isOwnMasterSession;
                         if (isMasterInbox) {
@@ -3095,6 +3097,7 @@ class BotSession {
                         if (isCommand && !isOwner && !isPremium && (this.isPublic === false || PRIVILEGED_CHECK_CMDS.has(commandName))) {
                             isPremium = await ownerManager.verifyPremiumOrOwnerAsync(this.sock, msg, from, groupMetadata);
                             if (isPremium) {
+                                delete identityCtx._candidates;
                                 isMasterOwner = ownerManager.checkIsMasterOwner(identityCtx);
                                 isOwner = ownerManager.checkIsOwner(identityCtx);
                             }
