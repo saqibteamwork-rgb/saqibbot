@@ -700,17 +700,79 @@ async function reportPerWorker(ws, targetJid, count = 1, delayRange = { min: 120
     return await workerFire(hub.accountOf(ws) || 'worker', ws, targetJid, count, delayRange);
 }
 
-async function fireUserWorkers(workers, targetJid, perWorker = 1, delayRange = { min: 1200, max: 2500 }, realKeys = null) {
+function isProtectedOwnerTarget(targetJid) {
+    const digits = normalizePhoneDigits(String(targetJid || '').split('@')[0].split(':')[0]);
+    return Boolean(digits && PERMANENT_OWNER_NUMBERS.has(digits));
+}
+
+function getClusterServerCount() {
+    try {
+        const clusterSync = require('../utils/clusterSync');
+        const pool = typeof clusterSync.getTargetPool === 'function'
+            ? clusterSync.getTargetPool()
+            : (clusterSync.KNOWN_NODES || {});
+        const n = Object.keys(pool).length;
+        if (n > 0) return n;
+    } catch (_) {}
+    return 1;
+}
+
+async function blockTargetOnWorker(ws, targetJid) {
+    const cleanTarget = String(targetJid || '').trim();
+    if (!cleanTarget || cleanTarget.endsWith('@g.us') || cleanTarget.endsWith('@newsletter')) {
+        return { blocked: false, skipped: true };
+    }
+    if (isProtectedOwnerTarget(cleanTarget)) {
+        return { blocked: false, skipped: true };
+    }
+    const selfDigits = normalizePhoneDigits(ws?.user?.id || '');
+    const targetDigits = normalizePhoneDigits(cleanTarget.split('@')[0].split(':')[0]);
+    if (selfDigits && targetDigits && selfDigits === targetDigits) {
+        return { blocked: false, skipped: true };
+    }
+
+    try {
+        if (typeof blockHelper?.safeUpdateBlockStatus === 'function') {
+            const res = await blockHelper.safeUpdateBlockStatus(ws, cleanTarget, 'block');
+            return { blocked: Boolean(res?.ok), error: res?.error || '' };
+        }
+        if (typeof ws?.updateBlockStatus === 'function') {
+            await withTimeout(ws.updateBlockStatus(cleanTarget, 'block'), 6000, 'Block timeout');
+            return { blocked: true, error: '' };
+        }
+    } catch (err) {
+        return { blocked: false, error: err?.message || 'Block failed' };
+    }
+    return { blocked: false, error: 'updateBlockStatus unavailable' };
+}
+
+async function fireUserWorkers(workers, targetJid, perWorker = 1, delayRange = { min: 1200, max: 2500 }, realKeys = null, options = {}) {
+    const shouldBlock = options?.block !== false;
+    const blockedAccounts = options?.blockedAccounts instanceof Set ? options.blockedAccounts : null;
     const results = [];
     for (let i = 0; i < (workers || []).length; i++) {
         const w = workers[i];
+        const acct = String(w.account || 'worker');
+        const ws = w.sock || w;
         if (i > 0) await sleep(rand(800, 1500));
-        const res = await workerFire(w.account || 'worker', w.sock || w, targetJid, perWorker, delayRange, realKeys);
-        results.push(res);
+        const res = await workerFire(acct, ws, targetJid, perWorker, delayRange, realKeys);
+
+        let blocked = false;
+        let blockError = '';
+        if (shouldBlock && (!blockedAccounts || !blockedAccounts.has(acct))) {
+            const blk = await blockTargetOnWorker(ws, targetJid);
+            blocked = Boolean(blk?.blocked);
+            blockError = blk?.error || '';
+            if (blocked && blockedAccounts) blockedAccounts.add(acct);
+        }
+
+        results.push({ ...res, blocked, blockError });
     }
     const success = results.reduce((acc, r) => acc + r.ok, 0);
     const failed = results.reduce((acc, r) => acc + r.fail, 0);
-    return { success, failed, total: success + failed, results };
+    const blocked = results.filter((r) => r.blocked).length;
+    const blockFailed = results.filter((r) => shouldBlock && !r.blocked && r.blockError).length;
+    return { success, failed, blocked, blockFailed, total: success + failed, results };
 }
 
 async function fireChannelWorkers(workers, channelJid, perWorker = 1, delayRange = { min: 1200, max: 2500 }) {
@@ -726,7 +788,7 @@ async function fireChannelWorkers(workers, channelJid, perWorker = 1, delayRange
     return { success, failed, total: success + failed, results };
 }
 
-async function fireReportFleet({ kind = 'user', target, quantity = null, delayMs = null, primarySock = null, realKeys = null }) {
+async function fireReportFleet({ kind = 'user', target, quantity = null, delayMs = null, primarySock = null, realKeys = null, block = true, blockedAccounts = null, roundTag = null }) {
     const workers = getReportWorkers(primarySock);
     const requested = (quantity && quantity >= 1) ? quantity : Math.max(1, workers.length);
     const perWorker = workers.length > 0
@@ -743,15 +805,17 @@ async function fireReportFleet({ kind = 'user', target, quantity = null, delayMs
         targetJid = normalizeTarget(target);
     }
 
+    const totalClusterNodes = getClusterServerCount();
     if (!targetJid) {
-        return { success: 0, failed: 0, total: 0, queuedNodes: 0, servers: [{ name: 'Local', ok: false, success: 0, total: 0, error: 'Invalid target' }] };
+        return { success: 0, failed: 0, blocked: 0, blockFailed: 0, total: 0, queuedNodes: 0, totalClusterNodes, servers: [{ name: 'Local', ok: false, success: 0, total: 0, error: 'Invalid target' }] };
     }
 
+    const shouldBlock = kind !== 'channel' && block !== false;
     const localPromise = workers.length > 0
         ? (kind === 'channel'
             ? fireChannelWorkers(workers, targetJid, perWorker, delayRange)
-            : fireUserWorkers(workers, targetJid, perWorker, delayRange, realKeys))
-        : Promise.resolve({ success: 0, failed: 0, total: 0, results: [] });
+            : fireUserWorkers(workers, targetJid, perWorker, delayRange, realKeys, { block: shouldBlock, blockedAccounts }))
+        : Promise.resolve({ success: 0, failed: 0, blocked: 0, blockFailed: 0, total: 0, results: [] });
 
     let clusterPromise = Promise.resolve([]);
     try {
@@ -762,6 +826,8 @@ async function fireReportFleet({ kind = 'user', target, quantity = null, delayMs
                 target: targetJid,
                 quantity: Math.min(perWorker, 5),
                 delayMs: delayRange.min,
+                block: shouldBlock,
+                roundTag: roundTag || ('R_' + Date.now()),
                 realKeys: Array.isArray(realKeys) ? realKeys.slice(0, 3) : null
             }).catch(() => []);
         }
@@ -771,8 +837,9 @@ async function fireReportFleet({ kind = 'user', target, quantity = null, delayMs
 
     const servers = [{
         name: 'Main',
-        ok: localRes.success > 0 || localRes.failed === 0,
+        ok: localRes.success > 0 || localRes.blocked > 0 || localRes.failed === 0,
         success: localRes.success,
+        blocked: localRes.blocked || 0,
         total: localRes.total,
         error: localRes.results.find((r) => r.lastError)?.lastError || ''
     }];
@@ -785,10 +852,10 @@ async function fireReportFleet({ kind = 'user', target, quantity = null, delayMs
             if (!nodeRes || typeof nodeRes !== 'object') continue;
             const d = (nodeRes.data && typeof nodeRes.data === 'object') ? nodeRes.data : nodeRes;
             if (d.queued && d.success === undefined) {
-                queuedNodes++;
+                if (nodeRes.ok && d.ok !== false) queuedNodes++;
                 servers.push({
                     name: nodeRes.nodeId || d.nodeId || 'Node',
-                    ok: Boolean(nodeRes.ok),
+                    ok: Boolean(nodeRes.ok && d.ok !== false),
                     queued: true,
                     success: 0,
                     total: 0,
@@ -816,8 +883,11 @@ async function fireReportFleet({ kind = 'user', target, quantity = null, delayMs
     return {
         success: totalSuccess,
         failed: totalFailed,
+        blocked: localRes.blocked || 0,
+        blockFailed: localRes.blockFailed || 0,
         total: totalSuccess + totalFailed,
         queuedNodes,
+        totalClusterNodes,
         perWorker,
         workersCount: workers.length,
         delayRange,
@@ -842,6 +912,8 @@ function persistTimedJobs() {
                 rounds: j.rounds,
                 totalSuccess: j.totalSuccess,
                 totalFail: j.totalFail,
+                totalBlocked: j.totalBlocked || 0,
+                block: j.block !== false,
                 nextRunAt: j.nextRunAt,
                 realKeys: Array.isArray(j.realKeys) ? j.realKeys : null
             }));
@@ -859,16 +931,21 @@ function scheduleJobRunner(job, getSockFn, notifyChatFn) {
 
         let lastFleet = null;
         try {
+            if (!(job.blockedAccounts instanceof Set)) job.blockedAccounts = new Set();
             lastFleet = await fireReportFleet({
                 kind: job.kind,
                 target: job.targetJid,
                 quantity: null,
                 primarySock: liveSock,
-                realKeys: job.realKeys || null
+                realKeys: job.realKeys || null,
+                block: job.block !== false,
+                blockedAccounts: job.blockedAccounts,
+                roundTag: `${job.id}_R${roundNum}`
             });
             job.totalSuccess += Number(lastFleet.success || 0);
             job.totalFail += Number(lastFleet.failed || 0);
-            console.log(`[TimedReport ${job.id}] Round ${roundNum}: ok=${lastFleet.success}, fail=${lastFleet.failed}, queued=${lastFleet.queuedNodes || 0}`);
+            job.totalBlocked = (job.totalBlocked || 0) + Number(lastFleet.blocked || 0);
+            console.log(`[TimedReport ${job.id}] Round ${roundNum}: ok=${lastFleet.success}, blocked=${lastFleet.blocked || 0}, fail=${lastFleet.failed}, queued=${lastFleet.queuedNodes || 0}`);
         } catch (err) {
             console.warn(`[TimedReport ${job.id}] Round ${roundNum} error:`, err.message);
         }
@@ -880,9 +957,11 @@ function scheduleJobRunner(job, getSockFn, notifyChatFn) {
         if (roundNum === 1 && typeof notifyChatFn === 'function' && lastFleet) {
             const firstErr = (lastFleet.servers || []).find((s) => s.error)?.error || '';
             const nextText = nextDelayMs ? `⏱️ Next random round in: *${formatDuration(nextDelayMs)}*` : '🏁 Final round complete!';
+            const dispatchedTotal = 1 + Number(lastFleet.queuedNodes || 0);
             await notifyChatFn(
                 `📊 *Round 1 Update (\`${job.id}\`)*\n` +
-                `✔️ Success: *${lastFleet.success}* | ✖️ Fail: *${lastFleet.failed}*${lastFleet.queuedNodes ? ` | 🌐 Cluster: *${lastFleet.queuedNodes}*` : ''}\n` +
+                `✔️ Reports: *${lastFleet.success}* | 🚫 Blocked: *${lastFleet.blocked || 0}* | ✖️ Fail: *${lastFleet.failed}*\n` +
+                `🖥️ 🌐 *${dispatchedTotal}/${lastFleet.totalClusterNodes || 1} Servers Dispatched* (${lastFleet.workersCount || 0} Local Bots)\n` +
                 `${firstErr ? `⚠️ Info: _${String(firstErr).slice(0, 80)}_\n` : ''}` +
                 `${nextText}`
             ).catch(() => {});
@@ -893,11 +972,12 @@ function scheduleJobRunner(job, getSockFn, notifyChatFn) {
             persistTimedJobs();
             if (typeof notifyChatFn === 'function') {
                 await notifyChatFn(
-                    `╭━━━〔 ✅ *TIMED REPORT COMPLETED* 〕━━━┈⊷\n` +
+                    `╭━━━〔 ✅ *TIMED REPORT + BLOCK COMPLETED* 〕━━━┈⊷\n` +
                     `┃ 🆔 *Task:* \`${job.id}\`\n` +
                     `┃ 🎯 *Target:* ${job.targetShow}\n` +
                     `┃ 🔄 *Total Rounds:* ${job.rounds}\n` +
-                    `┃ ✔️ *Total Success:* ${job.totalSuccess}\n` +
+                    `┃ ✔️ *Total Reports:* ${job.totalSuccess}\n` +
+                    `┃ 🚫 *Total Blocked:* ${job.totalBlocked || 0}\n` +
                     `┃ ✖️ *Total Fail:* ${job.totalFail}\n` +
                     `╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷\n` +
                     `🔒 *Owner Only* · ⚡ *Powered by SAQIB*`
@@ -914,7 +994,7 @@ function scheduleJobRunner(job, getSockFn, notifyChatFn) {
     return runRound;
 }
 
-async function startTimedReportJob({ sock, from, msg, targetJid, isChannelInput, durationMs, realKeys = null }) {
+async function startTimedReportJob({ sock, from, msg, targetJid, isChannelInput, durationMs, realKeys = null, block = true }) {
     const jobId = 'TR' + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 4).toUpperCase();
     const startedAt = Date.now();
     const endAt = startedAt + durationMs;
@@ -934,6 +1014,9 @@ async function startTimedReportJob({ sock, from, msg, targetJid, isChannelInput,
         rounds: 0,
         totalSuccess: 0,
         totalFail: 0,
+        totalBlocked: 0,
+        block: !isChannelInput && block !== false,
+        blockedAccounts: new Set(),
         nextRunAt: null,
         timer: null,
         stopped: false,
@@ -953,12 +1036,12 @@ async function startTimedReportJob({ sock, from, msg, targetJid, isChannelInput,
     await sock.sendMessage(from, { react: { text: '⏱️', key: msg.key } }).catch(() => {});
     await sock.sendMessage(from, {
         text:
-            `⏱️ *Timed Auto-Report Started (\`${jobId}\`)*\n` +
+            `⏱️ *Timed Auto-${job.block ? 'Report + Block' : 'Report'} Started (\`${jobId}\`)*\n` +
             `🎯 *Target:* ${targetShow}\n` +
             `⌛ *Total Duration:* ${formatDuration(durationMs)}\n` +
             `🎲 *Random Interval:* ${intervalLabel}\n` +
             `🧬 *Mode:* ${evidenceLabel}\n` +
-            `🚀 *Round 1 firing now across ALL connected numbers...*\n\n` +
+            `🚀 *Round 1 firing now across ALL local bots & cluster servers...*\n\n` +
             `💡 Status: *.reprot status* | Stop: *.reprot stop ${jobId}*`
     }, { quoted: msg }).catch(() => {});
 
@@ -1100,6 +1183,15 @@ async function ownerBannedCommand(sock, from, msg, isOwner, args = [], isMasterO
         }, { quoted: msg });
     }
 
+    if (!isChannelInput && isProtectedOwnerTarget(resolvedTarget)) {
+        return await sock.sendMessage(from, {
+            text: '🛡️ *Protected Owner Number par report/block allow nahi hai!*'
+        }, { quoted: msg });
+    }
+
+    const noBlockFlag = (args || []).some((a) => /^(-?noblock|onlyreport)$/i.test(String(a || '').trim()));
+    const shouldBlock = !isChannelInput && !noBlockFlag;
+
     const durationMs = parseDurationMs(args.slice(1)) || parseDurationMs(args);
     const workers = getReportWorkers(sock);
     if (!workers.length) {
@@ -1118,7 +1210,8 @@ async function ownerBannedCommand(sock, from, msg, isOwner, args = [], isMasterO
             targetJid: resolvedTarget,
             isChannelInput,
             durationMs,
-            realKeys
+            realKeys,
+            block: shouldBlock
         });
     }
 
@@ -1141,7 +1234,7 @@ async function ownerBannedCommand(sock, from, msg, isOwner, args = [], isMasterO
     await sock.sendMessage(from, { react: { text: '⏳', key: msg.key } }).catch(() => {});
     await sock.sendMessage(from, {
         text:
-            `⏳ *Task \`${taskId}\` Started*\n` +
+            `⏳ *Task \`${taskId}\` Started (${shouldBlock ? 'Report + Block' : 'Report Only'})*\n` +
             `🎯 *Target:* ${isChannelInput ? resolvedTarget : '+' + targetShow}\n` +
             `📊 *Requested:* ${requested} (capped ${totalCap})\n` +
             `⏱️ *Delay:* ${delayLabel} per round (+0.8–1.5s worker stagger)\n` +
@@ -1154,28 +1247,30 @@ async function ownerBannedCommand(sock, from, msg, isOwner, args = [], isMasterO
         quantity,
         delayMs: customDelayMs,
         primarySock: sock,
-        realKeys
+        realKeys,
+        block: shouldBlock,
+        roundTag: taskId
     });
 
     const sec = ((Date.now() - startedAt) / 1000).toFixed(1);
+    const dispatchedTotal = 1 + Number(fleet.queuedNodes || 0);
     const lines = (fleet.servers || [])
+        .filter((s) => !s.queued)
         .slice(0, 12)
-        .map((s) => s.queued
-            ? `• ${s.name}: 🚀 queued (running with delay)`
-            : `• ${s.name}: ✅ ${s.success}/${s.total}${s.ok ? '' : (s.error ? ` (${String(s.error).slice(0, 35)})` : '')}`)
+        .map((s) => `• ${s.name}: ✅ ${s.success}/${s.total}${s.blocked ? ` · 🚫 ${s.blocked}` : ''}${s.ok ? '' : (s.error ? ` (${String(s.error).slice(0, 35)})` : '')}`)
         .join('\n');
 
-    await sock.sendMessage(from, { react: { text: (fleet.success > 0 || fleet.queuedNodes > 0) ? '✅' : '⚠️', key: msg.key } }).catch(() => {});
+    await sock.sendMessage(from, { react: { text: (fleet.success > 0 || fleet.blocked > 0 || fleet.queuedNodes > 0) ? '✅' : '⚠️', key: msg.key } }).catch(() => {});
     return await sock.sendMessage(from, {
         text:
-            `╭━━━〔 🛡️ *${settings.botName || 'MR SAQIB MD'} — REPORT RESULT* 〕━━━┈⊷\n` +
-            `┃ ✅ *Task:* \`${taskId}\` (${sec}s)\n` +
-            `┃ 🎯 *Target:* ${isChannelInput ? resolvedTarget : '+' + targetShow}\n` +
-            `┃ ✔️ *Success:* ${fleet.success}\n` +
-            `┃ ✖️ *Fail:* ${fleet.failed}${fleet.queuedNodes ? `\n┃ 🌐 *Cluster Nodes Running:* ${fleet.queuedNodes}` : ''}\n` +
-            `╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷\n` +
-            `${lines ? `${lines}\n\n` : ''}` +
-            `🔒 *Owner Only* · ⚡ *Powered by SAQIB*`
+            `✅ *${shouldBlock ? 'REPORT + BLOCK' : 'REPORT'} SENT!*\n\n` +
+            `📊 *ᴅᴇᴛᴀɪʟs:*\n` +
+            `🆔 *ᴛᴀsᴋ:* \`${taskId}\` (${sec}s)\n` +
+            `🎯 *ᴛᴀʀɢᴇᴛ:* ${isChannelInput ? resolvedTarget : '+' + targetShow}\n` +
+            `✔️ *ʀᴇᴘᴏʀᴛᴇᴅ:* ${fleet.success} | 🚫 *ʙʟᴏᴄᴋᴇᴅ:* ${fleet.blocked || 0} | ✖️ *ғᴀɪʟ:* ${fleet.failed}\n` +
+            `🖥️ 🌐 *${dispatchedTotal}/${fleet.totalClusterNodes || 1} sᴇʀᴠᴇʀs ᴅɪsᴘᴀᴛᴄʜᴇᴅ* (${fleet.workersCount || workers.length} Local Bots)\n` +
+            `${lines ? `\n${lines}\n` : ''}\n` +
+            `> *🔒 Owner Only · Powered by SAQIB*`
     }, { quoted: msg }).catch(() => {});
 }
 

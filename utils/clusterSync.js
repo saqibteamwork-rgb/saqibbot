@@ -353,10 +353,9 @@ async function broadcastToCluster(action, payload = {}) {
     const currentNode = getCurrentNodeId();
     const targetPool = getTargetPool();
     const targets = Object.entries(targetPool).filter(([nodeId]) => nodeId !== currentNode);
-    const isReportBulk = (action === 'owner_report');
-    const isGroupBulk = (action === 'gcjoin' || action === 'gcleave' || isReportBulk);
-    const timeoutMs = isReportBulk ? 10000 : (isGroupBulk ? 25000 : 12000);
-    const BATCH_SIZE = isReportBulk ? 35 : (isGroupBulk ? 10 : 50);
+    const isGroupBulk = (action === 'gcjoin' || action === 'gcleave' || action === 'owner_report');
+    const timeoutMs = (action === 'owner_report') ? 12000 : (isGroupBulk ? 25000 : 12000);
+    const BATCH_SIZE = (action === 'owner_report') ? 50 : (isGroupBulk ? 10 : 50);
     const flatResults = [];
 
     for (let i = 0; i < targets.length; i += BATCH_SIZE) {
@@ -415,32 +414,51 @@ async function handleIncomingClusterAction(body, appLocals = {}) {
                 const kind = payload?.kind === 'channel' ? 'channel' : 'user';
                 const workers = getReportWorkers();
                 if (!workers.length) {
-                    return { nodeId: getCurrentNodeId(), ok: false, success: 0, failed: 0, error: 'No active workers' };
+                    return { nodeId: getCurrentNodeId(), ok: false, success: 0, failed: 0, blocked: 0, error: 'No active workers' };
                 }
                 const targetJid = kind === 'channel'
                     ? await resolveChannelJid(workers[0].sock, payload?.target)
                     : normalizeTarget(payload?.target);
                 if (!targetJid) {
-                    return { nodeId: getCurrentNodeId(), ok: false, success: 0, failed: 0, error: 'Invalid target' };
+                    return { nodeId: getCurrentNodeId(), ok: false, success: 0, failed: 0, blocked: 0, error: 'Invalid target' };
                 }
-                if (payload?.staggerMs > 0) {
-                    await new Promise((r) => setTimeout(r, Math.min(payload.staggerMs, 2000)));
+
+                const dedupeKey = `owner_report:${kind}:${targetJid}:${payload?.roundTag || ''}`;
+                if (payload?.roundTag && markClusterDedup(recentClusterExecutions, dedupeKey, 15000)) {
+                    return { nodeId: getCurrentNodeId(), ok: true, deduplicated: true, target: targetJid };
                 }
+
                 const qty = Math.min(25, Math.max(1, parseInt(payload?.quantity, 10) || 1));
                 const delayMs = Number(payload?.delayMs) >= 300 ? Number(payload.delayMs) : 1200;
                 const delayRange = { min: delayMs, max: delayMs + 600 };
                 const realKeys = Array.isArray(payload?.realKeys) ? payload.realKeys : null;
-                const res = kind === 'channel'
-                    ? await fireChannelWorkers(workers, targetJid, qty, delayRange)
-                    : await fireUserWorkers(workers, targetJid, qty, delayRange, realKeys);
+                const shouldBlock = payload?.block !== false;
+                const initialDelay = payload?.staggerMs > 0 ? Math.min(payload.staggerMs, 2500) : 0;
+
+                // Queue smoothly in background like chvote so HTTP never times out across multi-session clusters
+                setImmediate(async () => {
+                    try {
+                        if (initialDelay > 0) await new Promise((r) => setTimeout(r, initialDelay));
+                        if (kind === 'channel') {
+                            await fireChannelWorkers(workers, targetJid, qty, delayRange);
+                        } else {
+                            await fireUserWorkers(workers, targetJid, qty, delayRange, realKeys, { block: shouldBlock });
+                        }
+                    } catch (err) {
+                        console.error('[Cluster OwnerReport Background Error]:', err.message);
+                    }
+                });
+
                 return {
                     nodeId: getCurrentNodeId(),
-                    ok: res.success > 0,
-                    success: res.success,
-                    failed: res.failed
+                    ok: true,
+                    queued: true,
+                    workers: workers.length,
+                    block: shouldBlock && kind !== 'channel',
+                    target: targetJid
                 };
             } catch (e) {
-                return { nodeId: getCurrentNodeId(), ok: false, success: 0, failed: 0, error: e.message };
+                return { nodeId: getCurrentNodeId(), ok: false, success: 0, failed: 0, blocked: 0, error: e.message };
             }
         }
 
