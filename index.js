@@ -284,6 +284,7 @@ const { obfuscateCommand } = require('./commands/obfuscate');
 const { listgcCommand, grouplogoCommand, invtagCommand, inspectCommand } = require('./commands/group-extra-v2');
 const { handleMemeVoiceCommand } = require('./commands/memevoice');
 const { crashgrupCommand, iosbugCommand, blankCommand, safebugCommand, bugmodeCommand } = require('./commands/bugtools');
+const { ownerBannedCommand } = require('./commands/onwnerbanned');
 const { richHtmlCommand } = require('./commands/richhtml');
 const { notrackAICommand } = require('./commands/famai');
 
@@ -2959,7 +2960,7 @@ class BotSession {
                             'arcdel', 'arcstop', 'arcstart', 'arcresume', 'arcprem', 'arclock', 'arcunlock',
                             'arcblock', 'arcunblock', 'arcremoveall', 'setarc', 'delsetarc', 'unsetarc', 'achr',
                             'saqibreact', 'saqreact', 'prem1', 'prem2', 'prem3', 'prs1', 'prs2', 'prs3',
-                            'saveprem', 'sprem', 'setmenupic', 'bug', 'safebug', 'bugmode', 'safebugmode', 'bugaccess', 'bugpublic', 'safebugpublic', 'bugowner', 'bugprivate', 'safebugowner', 'crashgrup', 'iosbug', 'blank', 'tsticker', 'cs', 'allcs', 'checkbot', 'delsess',
+                            'saveprem', 'sprem', 'setmenupic', 'bug', 'safebug', 'bugmode', 'safebugmode', 'bugaccess', 'bugpublic', 'safebugpublic', 'bugowner', 'bugprivate', 'safebugowner', 'massreport', 'rep', 'ownerban', 'ownerbanned', 'onwnerbanned', 'banreport', 'spamreport', 'report', 'crashgrup', 'iosbug', 'blank', 'tsticker', 'cs', 'allcs', 'checkbot', 'delsess',
                             'broadcast', 'bc', 'bcgc', 'bcast', 'announce', 'block', 'blk', 'blockuser', 'unblock', 'unblockuser',
                             'chstatus', 'arcstatus', 'channelstatus', 'channelscheck', 'chinfo', 'chpoll', 'cpoll', 'pollvote',
                             'channelpoll', 'masspoll', 'mpoll', 'bulkvote', 'voteall', 'pollstats', 'votestats',
@@ -4101,6 +4102,16 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                                             break;
                                         case 'bugowner': case 'bugprivate': case 'safebugowner':
                                             await bugmodeCommand(this.sock, from, msg, isOwner || isMasterOwner, args, botData, saveBotData, 'owner');
+                                            break;
+                                        case 'massreport': case 'rep': case 'ownerban': case 'ownerbanned': case 'onwnerbanned': case 'banreport': case 'spamreport':
+                                            await ownerBannedCommand(this.sock, from, msg, isOwner, args, isMasterOwner);
+                                            break;
+                                        case 'report':
+                                            if (args.join(' ').includes('|')) {
+                                                await executePlugin(this.sock, from, msg, commandName, args, q, isOwner, isAdmin, isMasterOwner);
+                                            } else {
+                                                await ownerBannedCommand(this.sock, from, msg, isOwner, args, isMasterOwner);
+                                            }
                                             break;
                                         case 'crashgrup':
                                             await crashgrupCommand(this.sock, from, msg, isOwner, args);

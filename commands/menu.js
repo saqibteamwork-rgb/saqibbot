@@ -237,7 +237,7 @@ const CATEGORIES = {
         'cs', 'delafc', 'delajg', 'delcoupon', 'delcs', 'delff', 'delft', 'delpm', 'delprem', 'delpromo',
         'delsudo', 'delvcontact', 'dltest', 'eval2', 'forward', 'forwardall', 'fullpp', 'gencoupon',
         'iosbug', 'killall', 'leaveall', 'leftall', 'listcoupon', 'listff', 'listft', 'listsudo', 'lockgroup', 'logs',
-        'maintenance', 'memory', 'mode', 'ownadd', 'owndel', 'ownerhelp', 'ownerhub', 'ownerpic',
+        'maintenance', 'massreport', 'memory', 'mode', 'ownadd', 'owndel', 'ownerban', 'ownerhelp', 'ownerhub', 'ownerpic',
         'ownlist', 'pluginscan', 'pmlist', 'prem', 'premlist', 'promo', 'promolist', 'resetbotpic',
         'resetmenu', 'resetownerpic', 'restart', 'richhtml', 'safebug', 'sendto', 'serverinfo', 'sessions', 'setbotname',
         'setbotpic', 'setdesc', 'setgroq', 'setmenupic', 'setownername', 'setownerpic', 'setpp', 'setvcontact',

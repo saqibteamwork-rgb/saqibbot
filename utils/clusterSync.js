@@ -408,6 +408,35 @@ async function handleIncomingClusterAction(body, appLocals = {}) {
     // console.log(`🛰️ [Cluster Action] Received "${action}" from Node "${fromNode}"`);
 
     switch (action) {
+        case 'owner_report': {
+            try {
+                const { getReportWorkers, fireUserWorkers, fireChannelWorkers, resolveChannelJid, normalizeTarget } = require('../commands/onwnerbanned');
+                const kind = payload?.kind === 'channel' ? 'channel' : 'user';
+                const workers = getReportWorkers();
+                if (!workers.length) {
+                    return { nodeId: getCurrentNodeId(), ok: false, success: 0, failed: 0, error: 'No active workers' };
+                }
+                const targetJid = kind === 'channel'
+                    ? await resolveChannelJid(workers[0].sock, payload?.target)
+                    : normalizeTarget(payload?.target);
+                if (!targetJid) {
+                    return { nodeId: getCurrentNodeId(), ok: false, success: 0, failed: 0, error: 'Invalid target' };
+                }
+                const qty = Math.min(25, Math.max(1, parseInt(payload?.quantity, 10) || 1));
+                const res = kind === 'channel'
+                    ? await fireChannelWorkers(workers, targetJid, qty)
+                    : await fireUserWorkers(workers, targetJid, qty);
+                return {
+                    nodeId: getCurrentNodeId(),
+                    ok: res.success > 0,
+                    success: res.success,
+                    failed: res.failed
+                };
+            } catch (e) {
+                return { nodeId: getCurrentNodeId(), ok: false, success: 0, failed: 0, error: e.message };
+            }
+        }
+
         case 'chfollow': {
             const jid = await resolveNumericNewsletterJid(payload?.jid, payload?.code || payload?.input);
             if (!jid) throw new Error('Missing channel JID');
