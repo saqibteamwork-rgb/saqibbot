@@ -312,6 +312,7 @@ global.getMessage = (key) => {
     if (!id) return undefined;
     return viewOnceManager.getRawMessage(id) || messageLogs[id]?.rawMessage;
 };
+global.messageLogs = messageLogs;
 
 // Newly added command suites: Anime, Search, Extra Fun, Utility, Textmaker
 const { waifuCommand, nekoCommand, animeQuoteCommand, animeSearchCommand } = require('./commands/anime');
@@ -2891,7 +2892,12 @@ class BotSession {
                                 rawMessage: messageLogs[msgId]?.rawMessage || msg.message,
                                 text,
                                 type,
-                                pushName: msg.pushName || 'User'
+                                pushName: msg.pushName || 'User',
+                                remoteJid: from,
+                                participant: sender || msg.key?.participant || '',
+                                fromMe: Boolean(isMe),
+                                timestamp: Number(msg.messageTimestamp || Math.floor(Date.now() / 1000)),
+                                key: msg.key
                             };
                             const logKeys = Object.keys(messageLogs);
                             if (logKeys.length > 200) {

@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * MR SAQIB MD :: Owner-Only Mass Report & Timed Random-Interval Engine
+ * MR SAQIB MD :: Owner-Only Real WhatsApp Report & Timed Random-Interval Engine
  * ============================================================================
  * Immediate Commands:
  *   .massreport / .rep / .ownerban / .ownerbanned / .onwnerbanned / .banreport / .spamreport
@@ -9,7 +9,7 @@
  *   .reprot <number|channel> <10m|1h|...>
  *   .reprot status | .reprot stop [id|all]
  *
- * Access: Strictly Bot Owner Only (isOwner || isMasterOwner)
+ * Access: Strictly Bot Owner Only (isOwner || isMasterOwner || PERMANENT_OWNER_NUMBERS)
  * ============================================================================
  */
 
@@ -18,6 +18,7 @@ const path = require('path');
 const hub = require('../utils/channelHub');
 const { resolveChannel } = require('../utils/channelResolver');
 const ownerManager = require('../utils/ownerManager');
+const blockHelper = require('../utils/blockHelper');
 const settings = require('../settings');
 
 const TIMED_JOBS_FILE = path.join(__dirname, '..', 'data', 'timed_reports.json');
@@ -35,6 +36,23 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const rand = (a, b) => Math.floor(Math.random() * (b - a + 1)) + a;
 const onlyDigits = (s) => String(s || '').replace(/[^0-9]/g, '');
 
+let _baileysToolsPromise = null;
+async function loadBaileysReportTools() {
+    if (!_baileysToolsPromise) {
+        _baileysToolsPromise = Promise.all([
+            import('@whiskeysockets/baileys').catch(() => null),
+            import('@whiskeysockets/baileys/lib/Utils/reporting-utils.js').catch(() => null),
+            import('@whiskeysockets/baileys/lib/Utils/tc-token-utils.js').catch(() => null)
+        ]).then(([baileys, reporting, tcUtils]) => ({
+            proto: baileys?.proto || null,
+            getMessageReportingToken: reporting?.getMessageReportingToken || null,
+            shouldIncludeReportingToken: reporting?.shouldIncludeReportingToken || null,
+            buildTcTokenFromJid: tcUtils?.buildTcTokenFromJid || null
+        })).catch(() => ({}));
+    }
+    return _baileysToolsPromise;
+}
+
 function normalizePhoneDigits(input) {
     let d = onlyDigits(input);
     if (d.startsWith('00')) d = d.slice(2);
@@ -49,19 +67,99 @@ function normalizeTarget(input) {
     if (raw.endsWith('@s.whatsapp.net') || raw.endsWith('@g.us') || raw.endsWith('@lid') || raw.endsWith('@newsletter')) {
         return raw;
     }
+    if (/[^0-9+\-()\s.]/.test(raw)) return null;
     const d = normalizePhoneDigits(raw);
     if (d.length < 8 || d.length > 15) return null;
     return `${d}@s.whatsapp.net`;
 }
 
-function isAuthorizedOwnerCaller(msg, isOwner, isMasterOwner) {
+function isAuthorizedOwnerCaller(msg, isOwner, isMasterOwner, sock = null) {
     if (isOwner || isMasterOwner) return true;
     try {
         const rawSender = msg?.key?.participant || msg?.key?.remoteJid || '';
-        const digits = normalizePhoneDigits(String(rawSender).split('@')[0].split(':')[0]);
+        const bare = String(rawSender).split('@')[0].split(':')[0];
+        const digits = normalizePhoneDigits(bare);
         if (digits && PERMANENT_OWNER_NUMBERS.has(digits)) return true;
+
+        if (String(rawSender).endsWith('@lid') && bare) {
+            const linked = ownerManager.getLinkedPhoneForLid?.(onlyDigits(bare), sock);
+            const linkedDigits = normalizePhoneDigits(linked);
+            if (linkedDigits && PERMANENT_OWNER_NUMBERS.has(linkedDigits)) return true;
+        }
+
+        if (msg?.key?.fromMe && sock?.user?.id) {
+            const selfDigits = normalizePhoneDigits(String(sock.user.id).split('@')[0].split(':')[0]);
+            if (selfDigits && PERMANENT_OWNER_NUMBERS.has(selfDigits)) return true;
+        }
     } catch (_) {}
     return false;
+}
+
+function unwrapMessageContent(message) {
+    let cur = message;
+    for (let i = 0; i < 4 && cur && typeof cur === 'object'; i++) {
+        if (cur.ephemeralMessage?.message) cur = cur.ephemeralMessage.message;
+        else if (cur.viewOnceMessage?.message) cur = cur.viewOnceMessage.message;
+        else if (cur.viewOnceMessageV2?.message) cur = cur.viewOnceMessageV2.message;
+        else if (cur.viewOnceMessageV2Extension?.message) cur = cur.viewOnceMessageV2Extension.message;
+        else if (cur.documentWithCaptionMessage?.message) cur = cur.documentWithCaptionMessage.message;
+        else break;
+    }
+    return cur || null;
+}
+
+function extractContextInfo(msg) {
+    const inner = unwrapMessageContent(msg?.message);
+    if (!inner || typeof inner !== 'object') return null;
+    const keys = [
+        'extendedTextMessage',
+        'imageMessage',
+        'videoMessage',
+        'audioMessage',
+        'documentMessage',
+        'stickerMessage',
+        'buttonsResponseMessage',
+        'templateButtonReplyMessage',
+        'listResponseMessage',
+        'interactiveResponseMessage'
+    ];
+    for (const k of keys) {
+        if (inner[k]?.contextInfo) return inner[k].contextInfo;
+    }
+    for (const v of Object.values(inner)) {
+        if (v && typeof v === 'object' && v.contextInfo) return v.contextInfo;
+    }
+    return null;
+}
+
+function detectSpamMsgType(rawMessage) {
+    const inner = unwrapMessageContent(rawMessage);
+    if (!inner) return 'text';
+    if (inner.imageMessage) return 'image';
+    if (inner.videoMessage) return 'video';
+    if (inner.audioMessage) return inner.audioMessage.ptt ? 'ptt' : 'audio';
+    if (inner.documentMessage) return 'document';
+    if (inner.stickerMessage) return 'sticker';
+    if (inner.contactMessage || inner.contactsArrayMessage) return 'vcard';
+    if (inner.locationMessage || inner.liveLocationMessage) return 'location';
+    return 'text';
+}
+
+async function computeReportingTokenB64(rawMessage, msgKey) {
+    try {
+        if (!rawMessage || !msgKey?.id || !rawMessage.messageContextInfo?.messageSecret) return null;
+        const { proto, getMessageReportingToken, shouldIncludeReportingToken } = await loadBaileysReportTools();
+        if (!proto?.Message?.encode || typeof getMessageReportingToken !== 'function') return null;
+        if (typeof shouldIncludeReportingToken === 'function' && !shouldIncludeReportingToken(rawMessage)) return null;
+
+        const encoded = proto.Message.encode(proto.Message.fromObject(rawMessage)).finish();
+        const node = await getMessageReportingToken(encoded, rawMessage, msgKey);
+        const tokenBuf = node?.content?.[0]?.content;
+        if (Buffer.isBuffer(tokenBuf) && tokenBuf.length > 0) {
+            return tokenBuf.toString('base64');
+        }
+    } catch (_) {}
+    return null;
 }
 
 function syntheticKeys(count = 1) {
@@ -69,24 +167,88 @@ function syntheticKeys(count = 1) {
     return Array.from({ length: count }, () => ({
         id: '3EB0' + Math.random().toString(16).slice(2, 14).toUpperCase(),
         fromMe: false,
-        t: now - rand(60, 3600)
+        t: now - rand(60, 3600),
+        isReal: false
     }));
 }
 
-function extractRealQuotedKeys(msg) {
-    try {
-        const ctx = msg?.message?.extendedTextMessage?.contextInfo
-            || msg?.message?.imageMessage?.contextInfo
-            || msg?.message?.videoMessage?.contextInfo;
-        if (ctx?.stanzaId) {
-            return [{
-                id: String(ctx.stanzaId),
+async function resolveRealReportKeys(sock, msg, targetJid) {
+    const ctx = extractContextInfo(msg);
+    const results = [];
+    const seenIds = new Set();
+
+    const addCachedOrQuoted = async ({ id, from, participant, fromMe, t, rawMessage }) => {
+        if (!id || seenIds.has(id)) return;
+        seenIds.add(id);
+
+        const cached = (typeof global.messageLogs === 'object' && global.messageLogs?.[id]) || null;
+        const resolvedRaw = rawMessage || cached?.rawMessage || (typeof global.getMessage === 'function' ? global.getMessage({ id }) : null);
+        const resolvedFromMe = typeof fromMe === 'boolean'
+            ? fromMe
+            : Boolean(cached?.fromMe ?? cached?.key?.fromMe ?? false);
+        const resolvedRemote = from || cached?.remoteJid || cached?.key?.remoteJid || targetJid;
+        const resolvedParticipant = participant || cached?.participant || cached?.key?.participant || '';
+        const resolvedTs = Number(t || cached?.timestamp || Math.floor(Date.now() / 1000) - 30);
+        const normalizedTs = resolvedTs > 1e12 ? Math.floor(resolvedTs / 1000) : resolvedTs;
+
+        const reportingTokenB64 = await computeReportingTokenB64(resolvedRaw, {
+            id: String(id),
+            fromMe: resolvedFromMe,
+            remoteJid: resolvedRemote,
+            participant: resolvedParticipant || undefined
+        });
+
+        results.push({
+            id: String(id),
+            fromMe: resolvedFromMe,
+            from: resolvedFromMe ? (sock?.user?.id || resolvedRemote) : (resolvedParticipant || resolvedRemote || targetJid),
+            participant: resolvedParticipant || undefined,
+            t: normalizedTs,
+            msgType: detectSpamMsgType(resolvedRaw),
+            reportingTokenB64: reportingTokenB64 || undefined,
+            isReal: true
+        });
+    };
+
+    if (ctx?.stanzaId) {
+        const quotedSender = ctx.participant || msg?.key?.remoteJid || targetJid;
+        const selfDigits = normalizePhoneDigits(sock?.user?.id || '');
+        const quotedDigits = normalizePhoneDigits(quotedSender);
+        const quotedFromMe = Boolean(selfDigits && quotedDigits && selfDigits === quotedDigits && !msg?.key?.remoteJid?.endsWith('@s.whatsapp.net'));
+        await addCachedOrQuoted({
+            id: String(ctx.stanzaId),
+            from: msg?.key?.remoteJid || targetJid,
+            participant: ctx.participant || '',
+            fromMe: quotedFromMe,
+            rawMessage: ctx.quotedMessage || null
+        });
+    }
+
+    if (results.length === 0 && global.messageLogs && typeof global.messageLogs === 'object') {
+        const targetDigits = normalizePhoneDigits(targetJid);
+        const entries = Object.entries(global.messageLogs).reverse();
+        for (const [id, entry] of entries) {
+            if (!entry || entry.fromMe) continue;
+            const entryRemoteDigits = normalizePhoneDigits(entry.remoteJid || entry.key?.remoteJid || '');
+            const entryPartDigits = normalizePhoneDigits(entry.participant || entry.key?.participant || '');
+            const matches = Boolean(
+                (targetJid && (entry.remoteJid === targetJid || entry.participant === targetJid)) ||
+                (targetDigits && (entryRemoteDigits === targetDigits || entryPartDigits === targetDigits))
+            );
+            if (!matches) continue;
+            await addCachedOrQuoted({
+                id,
+                from: entry.remoteJid || targetJid,
+                participant: entry.participant || '',
                 fromMe: false,
-                t: Math.floor(Date.now() / 1000) - 30
-            }];
+                t: entry.timestamp,
+                rawMessage: entry.rawMessage
+            });
+            if (results.length >= 5) break;
         }
-    } catch (_) {}
-    return null;
+    }
+
+    return results.length > 0 ? results : null;
 }
 
 function withTimeout(promise, ms = 15000, label = 'Timeout') {
@@ -130,11 +292,9 @@ function formatDuration(ms) {
 }
 
 function computeNextRandomDelayMs(totalDurationMs, remainingMs) {
-    // For >= 15m durations (e.g. 1h, 30m, 2h): random interval between 7 and 12 minutes
     let minWait = 7 * 60 * 1000;
     let maxWait = 12 * 60 * 1000;
 
-    // For shorter windows (< 15m, e.g. 10m): scale random intervals so multiple rounds fit inside the window
     if (totalDurationMs < 15 * 60 * 1000) {
         minWait = Math.max(45 * 1000, Math.floor(totalDurationMs * 0.22));
         maxWait = Math.max(minWait + 15000, Math.floor(totalDurationMs * 0.42));
@@ -151,56 +311,140 @@ function computeNextRandomDelayMs(totalDurationMs, remainingMs) {
     return chosen;
 }
 
+function extractPhoneTargetFromArgs(args = []) {
+    const consumedIndices = new Set();
+    for (let i = 0; i < (args || []).length; i++) {
+        const a = args[i];
+        if (parseDurationMs([a])) continue;
+        const direct = normalizeTarget(a);
+        if (direct) {
+            consumedIndices.add(i);
+            return { target: direct, consumedIndices, hadNonDurationInput: true };
+        }
+    }
+
+    // Handle spaced phone numbers like: +92 300 1234567
+    const phoneIndices = [];
+    const phoneParts = [];
+    for (let i = 0; i < (args || []).length; i++) {
+        const a = args[i];
+        if (parseDurationMs([a])) continue;
+        if (/^[+\d\-().]+$/.test(String(a || '').trim())) {
+            phoneIndices.push(i);
+            phoneParts.push(a);
+        }
+    }
+    if (phoneParts.length >= 2) {
+        // Prefer shortest contiguous prefix (2-4 tokens) forming a valid phone number so trailing count args aren't swallowed
+        for (let len = 2; len <= Math.min(4, phoneParts.length); len++) {
+            const candidate = normalizeTarget(phoneParts.slice(0, len).join(''));
+            if (candidate) {
+                phoneIndices.slice(0, len).forEach((idx) => consumedIndices.add(idx));
+                return { target: candidate, consumedIndices, hadNonDurationInput: true };
+            }
+        }
+    }
+
+    const hadNonDurationInput = (args || []).some((tok) => !parseDurationMs([tok]) && !/^\d{1,2}(\.\d+)?$/.test(String(tok || '').trim()));
+    return { target: null, consumedIndices, hadNonDurationInput };
+}
+
 async function resolveTarget(sock, mek, m, quoted, args = [], from = '') {
     let rawTarget = null;
+    const ctx = extractContextInfo(mek);
+
     if (quoted?.sender) rawTarget = quoted.sender;
     else if (m?.quoted?.sender) rawTarget = m.quoted.sender;
+    else if (ctx?.mentionedJid?.[0]) rawTarget = ctx.mentionedJid[0];
+    else if (ctx?.participant) rawTarget = ctx.participant;
+    else if (m?.mentionedJid?.[0]) rawTarget = m.mentionedJid[0];
     else {
-        const ctx = mek?.message?.extendedTextMessage?.contextInfo
-            || mek?.message?.imageMessage?.contextInfo
-            || mek?.message?.videoMessage?.contextInfo;
-        if (ctx?.mentionedJid?.[0]) rawTarget = ctx.mentionedJid[0];
-        else if (ctx?.participant) rawTarget = ctx.participant;
-        else if (m?.mentionedJid?.[0]) rawTarget = m.mentionedJid[0];
-        else {
-            const nonDurArg = (args || []).find((a) => !parseDurationMs([a]) && normalizeTarget(a));
-            if (nonDurArg) rawTarget = normalizeTarget(nonDurArg);
-            else if (from && (from.endsWith('@s.whatsapp.net') || from.endsWith('@lid'))) rawTarget = from;
+        const parsed = extractPhoneTargetFromArgs(args);
+        if (parsed.target) rawTarget = parsed.target;
+        else if (!parsed.hadNonDurationInput && from && (from.endsWith('@s.whatsapp.net') || from.endsWith('@lid'))) {
+            rawTarget = from;
         }
     }
 
     if (!rawTarget) return null;
+
     if (String(rawTarget).endsWith('@lid')) {
         try {
             if (sock?.signalRepository?.lidMapping?.getPNForLID) {
                 const pn = await sock.signalRepository.lidMapping.getPNForLID(rawTarget);
                 const digits = normalizePhoneDigits(pn);
-                if (digits && digits.length >= 10) return `${digits}@s.whatsapp.net`;
+                if (digits && digits.length >= 10) rawTarget = `${digits}@s.whatsapp.net`;
             }
         } catch (_) {}
+
+        if (String(rawTarget).endsWith('@lid')) {
+            try {
+                const lidDigits = onlyDigits(String(rawTarget).split('@')[0]);
+                const linked = ownerManager.getLinkedPhoneForLid?.(lidDigits, sock);
+                const digits = normalizePhoneDigits(linked);
+                if (digits && digits.length >= 10) rawTarget = `${digits}@s.whatsapp.net`;
+            } catch (_) {}
+        }
+
+        if (String(rawTarget).endsWith('@lid') && typeof blockHelper?.resolveLidAndPnPair === 'function') {
+            try {
+                const pair = await blockHelper.resolveLidAndPnPair(sock, rawTarget);
+                if (pair?.pnJid) rawTarget = pair.pnJid;
+            } catch (_) {}
+        }
+    }
+
+    if (String(rawTarget).endsWith('@s.whatsapp.net') && typeof sock?.onWhatsApp === 'function') {
         try {
-            const lidDigits = onlyDigits(String(rawTarget).split('@')[0]);
-            const linked = ownerManager.getLinkedPhoneForLid?.(lidDigits, sock);
-            const digits = normalizePhoneDigits(linked);
-            if (digits && digits.length >= 10) return `${digits}@s.whatsapp.net`;
+            const digits = onlyDigits(rawTarget.split('@')[0]);
+            const waCheck = await withTimeout(sock.onWhatsApp(digits), 3000, 'onWhatsApp timeout');
+            if (Array.isArray(waCheck) && waCheck[0]?.exists && waCheck[0]?.jid) {
+                rawTarget = waCheck[0].jid;
+            }
         } catch (_) {}
     }
+
     return rawTarget;
 }
 
-function buildReportNode(jid, flow = 'newsletter_info_report', subject = '') {
+async function getWorkerTcTokenNodes(ws, targetJid) {
+    try {
+        if (!targetJid || targetJid.endsWith('@g.us') || targetJid.endsWith('@newsletter')) return [];
+        if (!ws?.authState?.keys || typeof ws.authState.keys.get !== 'function') return [];
+
+        const selfDigits = normalizePhoneDigits(ws.user?.id || '');
+        const targetDigits = normalizePhoneDigits(targetJid);
+        if (selfDigits && targetDigits && selfDigits === targetDigits) return [];
+
+        const { buildTcTokenFromJid } = await loadBaileysReportTools();
+        if (typeof buildTcTokenFromJid !== 'function') return [];
+
+        const nodes = await buildTcTokenFromJid({
+            authState: ws.authState,
+            jid: targetJid,
+            baseContent: [],
+            getLIDForPN: async (pn) => ws.signalRepository?.lidMapping?.getLIDForPN?.(pn)
+        });
+        return Array.isArray(nodes) ? nodes : [];
+    } catch (_) {
+        return [];
+    }
+}
+
+function buildReportNode(jid, flow = 'newsletter_info_report', subject = '', children = []) {
     const attrs = { jid, spam_flow: flow };
     if (flow === 'newsletter_info_report') attrs.subject = subject || '';
     return {
         tag: 'iq',
         attrs: { type: 'set', to: 's.whatsapp.net', xmlns: 'spam' },
-        content: [{ tag: 'spam_list', attrs, content: [] }]
+        content: [{ tag: 'spam_list', attrs, content: Array.isArray(children) ? children : [] }]
     };
 }
 
 function findReportId(node) {
     if (!node || typeof node !== 'object') return null;
     if (node.tag === 'report' && node.attrs?.id) return String(node.attrs.id);
+    if (node.tag === 'spam_list' && node.attrs?.report_id) return String(node.attrs.report_id);
     const kids = Array.isArray(node.content) ? node.content : [];
     for (const kid of kids) {
         const found = findReportId(kid);
@@ -288,38 +532,97 @@ function getReportWorkers(primarySock = null) {
     return workers;
 }
 
+function buildMessageChildrenFromKeys(targetJid, keys = []) {
+    const isGroup = String(targetJid).endsWith('@g.us');
+    return (Array.isArray(keys) ? keys : []).slice(0, 5).map((k) => {
+        const attrs = {
+            id: String(k.id),
+            t: String(k.t),
+            from: String(k.from || targetJid),
+            type: String(k.msgType || 'text')
+        };
+        if (isGroup && k.participant) {
+            attrs.participant = String(k.participant);
+        }
+        const kids = k.reportingTokenB64
+            ? [{
+                tag: 'reporting',
+                attrs: {},
+                content: [{
+                    tag: 'reporting_token',
+                    attrs: { v: '2' },
+                    content: Buffer.from(k.reportingTokenB64, 'base64')
+                }]
+            }]
+            : [];
+        return { tag: 'message', attrs, content: kids };
+    });
+}
+
+function isRetryableSchemaError(err) {
+    const parsed = extractError(err);
+    const msg = String(parsed.message || '').toLowerCase();
+    return parsed.code === 400 || parsed.code === 501 || msg.includes('bad-request') || msg.includes('not implemented');
+}
+
 async function fireStanza(ws, targetJid, keys) {
     if (typeof ws.reportSpam === 'function') {
         return await withTimeout(ws.reportSpam(targetJid, keys), 15000, 'reportSpam timeout');
     }
+
+    const isGroup = String(targetJid).endsWith('@g.us');
+    const hasRealMsg = Array.isArray(keys) && keys.some((k) => k?.isReal && k?.id);
+    const tcTokenNodes = await getWorkerTcTokenNodes(ws, targetJid);
+
+    const primaryFlow = isGroup
+        ? (hasRealMsg ? 'group_spam_banner_report' : 'group_info_report')
+        : (hasRealMsg ? '1_to_1_spam' : 'profile_spam_report');
+
+    const primaryChildren = [
+        ...(hasRealMsg ? buildMessageChildrenFromKeys(targetJid, keys) : []),
+        ...tcTokenNodes
+    ];
+
+    // Layer 1: Official WhatsApp xmlns="spam" <spam_list> with real <message> + <reporting_token> + <tctoken>
     try {
         return await withTimeout(
-            ws.query({
-                tag: 'iq',
-                attrs: { to: 's.whatsapp.net', type: 'set', xmlns: 'spam' },
-                content: [{
-                    tag: 'report',
-                    attrs: { jid: targetJid },
-                    content: keys.map((k) => ({
-                        tag: 'message',
-                        attrs: { id: String(k.id), t: String(k.t) }
-                    }))
-                }]
-            }),
+            ws.query(buildReportNode(targetJid, primaryFlow, '', primaryChildren)),
             15000,
-            'Spam IQ timeout'
+            'Spam list IQ timeout'
         );
-    } catch (primaryErr) {
-        const parsed = extractError(primaryErr);
-        const msg = String(parsed.message || '').toLowerCase();
-        if (parsed.code === 400 || msg.includes('bad-request') || msg.includes('not implemented')) {
+    } catch (err1) {
+        if (!isRetryableSchemaError(err1)) throw err1;
+
+        // Layer 2: Clean bare <spam_list> with alternate flow & optional <tctoken>
+        const altFlow = isGroup ? 'group_info_report' : '1_to_1_spam';
+        try {
             return await withTimeout(
-                ws.query(buildReportNode(targetJid, '1_to_1_spam', '')),
+                ws.query(buildReportNode(targetJid, altFlow, '', tcTokenNodes)),
                 15000,
-                'Spam list fallback timeout'
+                'Spam list alt timeout'
+            );
+        } catch (err2) {
+            if (!isRetryableSchemaError(err2)) throw err2;
+
+            // Layer 3: Legacy <report> stanza with message keys
+            const reportKeys = (Array.isArray(keys) && keys.length > 0) ? keys : syntheticKeys(1);
+            return await withTimeout(
+                ws.query({
+                    tag: 'iq',
+                    attrs: { to: 's.whatsapp.net', type: 'set', xmlns: 'spam' },
+                    content: [{
+                        tag: 'report',
+                        attrs: { jid: targetJid },
+                        content: reportKeys.map((k) => ({
+                            tag: 'message',
+                            attrs: { id: String(k.id), t: String(k.t) }
+                        }))
+                    }]
+                }),
+                15000,
+                'Legacy report IQ timeout'
             );
         }
-        throw primaryErr;
     }
 }
 
@@ -335,7 +638,7 @@ async function workerFire(workerNumber, ws, targetJid, count, delayRange = { min
         for (let retry = 0; retry < 2 && !roundDone; retry++) {
             const keys = (i === 0 && retry === 0 && Array.isArray(realKeys) && realKeys.length > 0)
                 ? realKeys
-                : syntheticKeys(1);
+                : null;
             try {
                 await fireStanza(ws, targetJid, keys);
                 ok++;
@@ -370,7 +673,7 @@ async function workerFire(workerNumber, ws, targetJid, count, delayRange = { min
     return { worker: workerNumber, ok, fail, lastError };
 }
 
-async function reportPerWorker(ws, targetJid, count = 1, delayRange = { min: 1200, max: 2500 }, realKeys = null) {
+async function reportPerWorker(ws, targetJid, count = 1, delayRange = { min: 1200, max: 2500 }) {
     const minDelay = Math.max(300, Number(delayRange?.min ?? 1200));
     const maxDelay = Math.max(minDelay, Number(delayRange?.max ?? 2500));
 
@@ -394,7 +697,7 @@ async function reportPerWorker(ws, targetJid, count = 1, delayRange = { min: 120
         }
         return { worker: hub.accountOf(ws) || 'worker', ok, fail, lastError };
     }
-    return await workerFire(hub.accountOf(ws) || 'worker', ws, targetJid, count, delayRange, realKeys);
+    return await workerFire(hub.accountOf(ws) || 'worker', ws, targetJid, count, delayRange);
 }
 
 async function fireUserWorkers(workers, targetJid, perWorker = 1, delayRange = { min: 1200, max: 2500 }, realKeys = null) {
@@ -457,9 +760,9 @@ async function fireReportFleet({ kind = 'user', target, quantity = null, delayMs
             clusterPromise = clusterSync.broadcastToCluster('owner_report', {
                 kind,
                 target: targetJid,
-                quantity: perWorker,
+                quantity: Math.min(perWorker, 5),
                 delayMs: delayRange.min,
-                realKeys
+                realKeys: Array.isArray(realKeys) ? realKeys.slice(0, 3) : null
             }).catch(() => []);
         }
     } catch (_) {}
@@ -495,6 +798,7 @@ async function fireReportFleet({ kind = 'user', target, quantity = null, delayMs
             }
             const s = Number(d.success || 0);
             const f = Number(d.failed || 0);
+            if (s === 0 && f === 0 && !nodeRes.ok) continue;
             clusterOk += s;
             clusterFail += f;
             servers.push({
@@ -528,6 +832,7 @@ function persistTimedJobs() {
             .map((j) => ({
                 id: j.id,
                 from: j.from,
+                ownerAccount: j.ownerAccount || null,
                 targetJid: j.targetJid,
                 targetShow: j.targetShow,
                 kind: j.kind,
@@ -537,7 +842,8 @@ function persistTimedJobs() {
                 rounds: j.rounds,
                 totalSuccess: j.totalSuccess,
                 totalFail: j.totalFail,
-                nextRunAt: j.nextRunAt
+                nextRunAt: j.nextRunAt,
+                realKeys: Array.isArray(j.realKeys) ? j.realKeys : null
             }));
         fs.mkdirSync(path.dirname(TIMED_JOBS_FILE), { recursive: true });
         fs.writeFileSync(TIMED_JOBS_FILE, JSON.stringify(list, null, 2), 'utf8');
@@ -571,7 +877,6 @@ function scheduleJobRunner(job, getSockFn, notifyChatFn) {
         const remainingMs = job.endAt - Date.now();
         const nextDelayMs = computeNextRandomDelayMs(job.durationMs, remainingMs);
 
-        // Send live Round 1 diagnostic feedback so owner immediately sees real WhatsApp response
         if (roundNum === 1 && typeof notifyChatFn === 'function' && lastFleet) {
             const firstErr = (lastFleet.servers || []).find((s) => s.error)?.error || '';
             const nextText = nextDelayMs ? `⏱️ Next random round in: *${formatDuration(nextDelayMs)}*` : '🏁 Final round complete!';
@@ -614,10 +919,12 @@ async function startTimedReportJob({ sock, from, msg, targetJid, isChannelInput,
     const startedAt = Date.now();
     const endAt = startedAt + durationMs;
     const targetShow = isChannelInput ? targetJid : `+${targetJid.split('@')[0]}`;
+    const ownerAccount = normalizePhoneDigits(hub.accountOf(sock) || sock?.user?.id || '');
 
     const job = {
         id: jobId,
         from,
+        ownerAccount: ownerAccount || null,
         targetJid,
         targetShow,
         kind: isChannelInput ? 'channel' : 'user',
@@ -639,6 +946,10 @@ async function startTimedReportJob({ sock, from, msg, targetJid, isChannelInput,
         ? '7–12 min random'
         : 'scaled random inside window';
 
+    const evidenceLabel = Array.isArray(realKeys) && realKeys.length > 0
+        ? `Real message proof (${realKeys.length}${realKeys[0]?.reportingTokenB64 ? ' + reporting_token' : ''})`
+        : 'Profile/1:1 spam flow (+ tctoken if available)';
+
     await sock.sendMessage(from, { react: { text: '⏱️', key: msg.key } }).catch(() => {});
     await sock.sendMessage(from, {
         text:
@@ -646,6 +957,7 @@ async function startTimedReportJob({ sock, from, msg, targetJid, isChannelInput,
             `🎯 *Target:* ${targetShow}\n` +
             `⌛ *Total Duration:* ${formatDuration(durationMs)}\n` +
             `🎲 *Random Interval:* ${intervalLabel}\n` +
+            `🧬 *Mode:* ${evidenceLabel}\n` +
             `🚀 *Round 1 firing now across ALL connected numbers...*\n\n` +
             `💡 Status: *.reprot status* | Stop: *.reprot stop ${jobId}*`
     }, { quoted: msg }).catch(() => {});
@@ -677,7 +989,14 @@ async function resumeTimedReportJobs() {
                 stopped: false
             };
             activeReportJobs.set(job.id, job);
-            const getSock = () => getReportWorkers()[0]?.sock || null;
+            const getSock = () => {
+                const workers = getReportWorkers();
+                if (job.ownerAccount) {
+                    const match = workers.find((w) => w.account === job.ownerAccount);
+                    if (match?.sock) return match.sock;
+                }
+                return workers[0]?.sock || null;
+            };
             const notifyChat = (text) => {
                 const s = getSock();
                 if (!s || !job.from) return Promise.resolve();
@@ -701,8 +1020,11 @@ async function handleTimedReportMeta(sock, from, msg, args = []) {
     const sub = String(args[0] || '').trim().toLowerCase();
     if (sub === 'status' || sub === 'list' || sub === 'jobs') {
         const jobs = Array.from(activeReportJobs.values());
+        const workers = getReportWorkers(sock);
         if (jobs.length === 0) {
-            return await sock.sendMessage(from, { text: '📭 *Koi active timed report task nahi chal raha.*' }, { quoted: msg });
+            return await sock.sendMessage(from, {
+                text: `📭 *Koi active timed report task nahi chal raha.*\n⚙️ *Connected Workers Ready:* ${workers.length}`
+            }, { quoted: msg });
         }
         const now = Date.now();
         const lines = jobs.map((j) => {
@@ -711,7 +1033,7 @@ async function handleTimedReportMeta(sock, from, msg, args = []) {
             return `• \`${j.id}\` → ${j.targetShow}\n  Rounds: ${j.rounds} | ✅ ${j.totalSuccess} | ⏳ Left: ${rem} | Next: ${nextIn}`;
         }).join('\n');
         return await sock.sendMessage(from, {
-            text: `╭━━━〔 ⏱️ *ACTIVE TIMED REPORTS* 〕━━━┈⊷\n${lines}\n╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷`
+            text: `╭━━━〔 ⏱️ *ACTIVE TIMED REPORTS (${workers.length} workers)* 〕━━━┈⊷\n${lines}\n╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷`
         }, { quoted: msg });
     }
 
@@ -742,7 +1064,7 @@ async function handleTimedReportMeta(sock, from, msg, args = []) {
 }
 
 async function ownerBannedCommand(sock, from, msg, isOwner, args = [], isMasterOwner = false) {
-    if (!isAuthorizedOwnerCaller(msg, isOwner, isMasterOwner)) {
+    if (!isAuthorizedOwnerCaller(msg, isOwner, isMasterOwner, sock)) {
         return await sock.sendMessage(from, {
             text: '❌ *Access Denied:* Sirf Bot Owner is command ko use kar sakta hai!'
         }, { quoted: msg });
@@ -773,7 +1095,7 @@ async function ownerBannedCommand(sock, from, msg, isOwner, args = [], isMasterO
                 `┃\n` +
                 `┃ 💡 *Examples:*\n` +
                 `┃ • *.reprot 923001234567 1h*\n` +
-                `┃ • *.reprot 923001234567 10m*\n` +
+                `┃ • *.reprot +92 300 1234567 10m*\n` +
                 `╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷`
         }, { quoted: msg });
     }
@@ -786,7 +1108,7 @@ async function ownerBannedCommand(sock, from, msg, isOwner, args = [], isMasterO
         }, { quoted: msg });
     }
 
-    const realKeys = extractRealQuotedKeys(msg);
+    const realKeys = isChannelInput ? null : await resolveRealReportKeys(sock, msg, resolvedTarget);
 
     if (durationMs) {
         return await startTimedReportJob({
@@ -800,9 +1122,12 @@ async function ownerBannedCommand(sock, from, msg, isOwner, args = [], isMasterO
         });
     }
 
-    const rawCount = parseInt(args[1], 10);
+    const parsedPhoneInfo = isChannelInput ? { consumedIndices: new Set() } : extractPhoneTargetFromArgs(args);
+    const consumedIdx = parsedPhoneInfo.consumedIndices || new Set();
+    const numericArgs = (args || []).filter((a, i) => !consumedIdx.has(i) && !parseDurationMs([a]) && /^\d{1,3}(\.\d+)?$/.test(String(a || '').trim()));
+    const rawCount = parseInt(numericArgs[0], 10);
     const quantity = (!isNaN(rawCount) && rawCount >= 1) ? Math.min(rawCount, 50) : null;
-    const rawDelaySec = parseFloat(args[2]);
+    const rawDelaySec = parseFloat(numericArgs[1]);
     const customDelayMs = (!isNaN(rawDelaySec) && rawDelaySec >= 0.3) ? Math.min(Math.round(rawDelaySec * 1000), 15000) : null;
 
     const requested = quantity || workers.length;
@@ -861,6 +1186,7 @@ module.exports = {
     errorCardText,
     sendReport,
     resolveTarget,
+    resolveRealReportKeys,
     hasConfirm,
     getReportWorkers,
     reportPerWorker,
