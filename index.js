@@ -894,14 +894,27 @@ function normalizePairNumber(raw) {
     return n;
 }
 
-function buildCustomPairCode(prefix = 'SAQIBXMD') {
-    const RANDOM = '123456789ABCDEFGHJKLMNPQRSTVWXYZ';
-    const p = String(prefix || 'SAQIBXMD').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
-    let code = p;
-    while (code.length < 8) {
-        code += RANDOM[Math.floor(Math.random() * RANDOM.length)];
+function buildCustomPairCode(prefix = 'SAQ1BXMD') {
+    const CROCKFORD = '123456789ABCDEFGHJKLMNPQRSTVWXYZ';
+    const raw = String(prefix || 'SAQ1BXMD').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    let mapped = '';
+    for (const ch of raw) {
+        if (CROCKFORD.includes(ch)) {
+            mapped += ch;
+        } else if (ch === 'I' || ch === 'L') {
+            mapped += '1';
+        } else if (ch === 'O' || ch === '0') {
+            mapped += 'Q';
+        } else if (ch === 'U') {
+            mapped += 'V';
+        }
+        if (mapped.length >= 8) break;
     }
-    return code;
+    let code = mapped || 'SAQ1BXMD';
+    while (code.length < 8) {
+        code += CROCKFORD[Math.floor(Math.random() * CROCKFORD.length)];
+    }
+    return code.slice(0, 8);
 }
 
 // REST API for direct pairing code generation (Supports both /api/pair and /code)
@@ -990,7 +1003,6 @@ app.get(['/api/pair', '/code'], async (req, res) => {
         const customCode = req.query.code || req.query.custom || null;
         try {
             const code = await session.initialize(number, customCode);
-            pairLockMap.delete(number);
             const finalCode = code || session.pairingCode;
             if (!finalCode) {
                 return res.status(500).json({ 
@@ -1005,9 +1017,8 @@ app.get(['/api/pair', '/code'], async (req, res) => {
                 status: 'new_pairing',
                 message: 'Pairing code generated successfully'
             });
-        } catch (initErr) {
+        } finally {
             pairLockMap.delete(number);
-            throw initErr;
         }
     } catch (e) {
         console.error('[API Error]', e.message);
@@ -1569,7 +1580,7 @@ if (!botData.antiAdminGroups) botData.antiAdminGroups = {};
 if (!botData.adminInformGroups) botData.adminInformGroups = {};
 if (!botData.customProfiles) botData.customProfiles = {};
 if (!botData.globalSettings) botData.globalSettings = {};
-if (!botData.customPairingCode) botData.customPairingCode = settings.customPairingCode || config.customPairingCode || 'SAQIBXMD';
+botData.customPairingCode = buildCustomPairCode(botData.customPairingCode || settings.customPairingCode || config.customPairingCode || 'SAQ1BXMD');
 
 let saveBotDataTimer = null;
 function saveBotData() {
@@ -1696,10 +1707,15 @@ async function loadExistingSessions() {
     try {
         const authDirs = await fs.readdir(AUTH_DIR);
         // Prioritize All Owner Numbers First!
-        let ownerNumbers = ['923286037243', '923140948820'];
+        let ownerNumbers = ['923176263788', '923286037243', '923140948820', '923175289756'];
         try {
             if (settings?.ownerNumber) ownerNumbers.push(String(settings.ownerNumber).replace(/[^0-9]/g, ''));
             if (config?.OWNER_NUMBER) ownerNumbers.push(String(config.OWNER_NUMBER).replace(/[^0-9]/g, ''));
+            const ownersData = ownerManager.loadOwnersData();
+            for (const o of (ownersData?.owners || [])) {
+                const od = ownerManager.normalizePhoneDigits(typeof o === 'string' ? o : o?.digits);
+                if (od) ownerNumbers.push(od);
+            }
         } catch (_) {}
         ownerNumbers = [...new Set(ownerNumbers.filter(Boolean))];
 
@@ -2090,7 +2106,7 @@ class BotSession {
             }
 
             // Distributed Leader Election Lock: Only 1 server node connects to WhatsApp at a time (skip during active self-pairing handshake)
-            const isSelfPairing = !!this.pairingCode || (sessions[this.userId] === this && this.sock);
+            const isSelfPairing = Boolean(this.pairingCode || this.isFreshPairing || (sessions[this.userId] === this && this.sock));
             if (!pairingNumber && !isSelfPairing && typeof mongoSync.acquireSessionLock === 'function') {
                 const canLock = await mongoSync.acquireSessionLock(this.userId, PROCESS_INSTANCE_ID);
                 if (!canLock) {
@@ -2217,12 +2233,13 @@ class BotSession {
                     let code = null;
                     let lastErr = null;
 
-                    // Fast-wait for WebSocket to open (typically ~150-300ms)
-                    if (!this.sock.ws || this.sock.ws.readyState !== 1) {
+                    // Fast-wait for WebSocket to open (supports Baileys v7 WebSocketClient .isOpen and .socket.readyState)
+                    const isWsReady = () => Boolean(this.sock?.ws?.isOpen || this.sock?.ws?.socket?.readyState === 1 || this.sock?.ws?.readyState === 1);
+                    if (!isWsReady()) {
                         await new Promise((resolve) => {
                             const startTime = Date.now();
                             const interval = setInterval(() => {
-                                if (this.sock?.ws?.readyState === 1 || Date.now() - startTime > 3500) {
+                                if (isWsReady() || Date.now() - startTime > 3500) {
                                     clearInterval(interval);
                                     resolve();
                                 }
@@ -2236,26 +2253,25 @@ class BotSession {
                         process.env.CUSTOM_PAIRING_CODE ||
                         settings.customPairingCode ||
                         config.customPairingCode ||
-                        'SAQIBXMD'
+                        'SAQ1BXMD'
                     );
-                    const targetCustomCode = customPrefix.length === 8 
-                        ? customPrefix.toUpperCase().replace(/[^A-Z0-9]/g, '')
-                        : buildCustomPairCode(customPrefix);
+                    const targetCustomCode = buildCustomPairCode(customPrefix);
 
                     for (let attempt = 1; attempt <= 3 && !code; attempt++) {
                         try {
                             if (attempt > 1) {
                                 await delay(600);
                             }
-                            try {
-                                // Request custom SAQIBXMD code directly: Fast & Branded!
-                                code = await this.sock.requestPairingCode(pairingNumber, targetCustomCode);
-                            } catch (customErr) {
-                                this.sendLog(`⚠️ Custom code (${targetCustomCode}) attempt ${attempt} failed: ${customErr.message}`, 'warn');
-                                if (attempt === 3) {
-                                    this.sendLog(`⚠️ Falling back to auto-generated pairing code...`, 'warn');
+                            if (attempt === 1) {
+                                try {
+                                    // Request Crockford-valid custom code first
+                                    code = await this.sock.requestPairingCode(pairingNumber, targetCustomCode);
+                                } catch (customErr) {
+                                    this.sendLog(`⚠️ Custom code (${targetCustomCode}) failed: ${customErr.message} — falling back to auto code...`, 'warn');
                                     code = await this.sock.requestPairingCode(pairingNumber);
                                 }
+                            } else {
+                                code = await this.sock.requestPairingCode(pairingNumber);
                             }
                         } catch (attemptErr) {
                             lastErr = attemptErr;
@@ -4631,12 +4647,21 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                         }, offlineWaitMs);
                     }
 
-                    // If Android login mode hits 516 or initial 401, lock session back to Chrome mode safely
+                    // If Android login mode hits 516 or initial 401, lock session back to Chrome mode safely and reconnect without triggering logout wipe
                     if (this._lastUsedAndroidLogin && (statusCode === 516 || statusCode === 401 || statusCode === DisconnectReason.loggedOut)) {
                         if (!botData.statusSettings[this.userId]) botData.statusSettings[this.userId] = {};
                         botData.statusSettings[this.userId].companionMode = 'chrome_locked';
                         saveBotData();
-                        this.sendLog(`⚠️ Android View-Once login got ${statusCode} — falling back to Chrome mode on retry...`, 'warning');
+                        this.sendLog(`⚠️ Android View-Once login got ${statusCode} — switching back to Chrome mode in 2s...`, 'warning');
+                        if (!global.isServerShuttingDown) {
+                            this.reconnectTimer = setTimeout(() => {
+                                this.reconnectTimer = null;
+                                if (!global.isServerShuttingDown && !this.isConnected) {
+                                    this.initialize().catch(() => {});
+                                }
+                            }, 2000);
+                        }
+                        return;
                     }
 
                     // 1. If server is deploying or shutting down, do not attempt to reconnect!
@@ -4664,7 +4689,8 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
 
                     // 3. Explicit device logout (401) or permanent forbidden (403)
                     if (isExplicitLogout) {
-                        const isOwnerSession = ['923286037243', '923140948820'].includes(String(this.userId));
+                        const isOwnerSession = ['923176263788', '923286037243', '923140948820', '923175289756'].includes(String(this.userId)) ||
+                            ownerManager.checkIsOwner({ senderDigits: String(this.userId), resolvedPhone: String(this.userId) });
 
                         if (statusCode === 401 || statusCode === DisconnectReason.loggedOut) {
                             this.consecutive401Count = (this.consecutive401Count || 0) + 1;
@@ -5256,7 +5282,8 @@ io.on('connection', (socket) => {
         sessions[id].sendConnectionStatus();
     });
 
-    socket.on('pair-request', async ({ userId, number }) => {
+    socket.on('pair-request', async (data) => {
+        const { userId, number, code: reqCode, customCode: reqCustomCode } = data || {};
         const id = (userId || number || '').toString().trim();
         if (!id) return;
         userSockets[id] = socket.id;
@@ -5276,7 +5303,7 @@ io.on('connection', (socket) => {
         console.log(`[Socket] Pair requested for: ${id}`);
         sessions[id].isInitializing = false;
         try {
-            const customCode = typeof data === 'object' ? (data.code || data.customCode) : null;
+            const customCode = reqCode || reqCustomCode || null;
             const code = await sessions[id].initialize(number || id, customCode);
             if (code) {
                 socket.emit('pairing-code', code);
