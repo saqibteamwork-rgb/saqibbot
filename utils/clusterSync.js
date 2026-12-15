@@ -432,7 +432,7 @@ async function handleIncomingClusterAction(body, appLocals = {}) {
                 const delayMs = Number(payload?.delayMs) >= 300 ? Number(payload.delayMs) : 1200;
                 const delayRange = { min: delayMs, max: delayMs + 600 };
                 const realKeys = Array.isArray(payload?.realKeys) ? payload.realKeys : null;
-                const shouldBlock = payload?.block !== false;
+                const shouldBlock = payload?.block === true;
                 const initialDelay = payload?.staggerMs > 0 ? Math.min(payload.staggerMs, 2500) : 0;
 
                 // Queue smoothly in background like chvote so HTTP never times out across multi-session clusters
