@@ -9,7 +9,7 @@
  */
 
 const path = require('path');
-const { jidNormalizedUser, generateWAMessageFromContent, proto } = require('@whiskeysockets/baileys');
+const { jidNormalizedUser, generateWAMessageFromContent } = require('@whiskeysockets/baileys');
 const { blank, IosCrashParsing, iosinVisFC3, crashgrup } = require('../lib/famofc');
 const ownerManager = require('../utils/ownerManager');
 const settings = require('../settings');
@@ -351,17 +351,44 @@ async function resolveRelayTargetAndCount(sock, from, msg, args = [], cmdExample
         return { targetJid, count, mentionedJids };
     }
 
-    if (firstArg.startsWith('+') && tokens.length >= 2) {
-        const joined = tokens.join('');
-        if (/^\+?\d{7,16}$/.test(joined)) {
-            const digits = normalizeTargetNumber(joined);
-            targetJid = `${digits}@s.whatsapp.net`;
+    const isSplitNumberStart = firstArg.startsWith('+') || (tokens.length >= 3 && /^\d{1,4}$/.test(firstArg) && /^\d{2,5}$/.test(secondArg));
+    if (isSplitNumberStart) {
+        const joinedAll = tokens.join(' ').trim();
+        const spacedPipeMatch = joinedAll.match(/^(\+?[\d\s()-]{7,22})\|\s*(\d{1,3})$/);
+        if (spacedPipeMatch) {
+            const digits = normalizeTargetNumber(spacedPipeMatch[1]);
+            if (digits && digits.length >= 7) {
+                targetJid = `${digits}@s.whatsapp.net`;
+                count = clampSafeCount(spacedPipeMatch[2], defaultCount, maxCount);
+                return { targetJid, count, mentionedJids };
+            }
+        }
+        const spacedCountMatch = joinedAll.match(/^(\+?[\d\s()-]{10,22}?)\s+(\d{1,3})$/);
+        if (spacedCountMatch) {
+            const digits = normalizeTargetNumber(spacedCountMatch[1]);
+            if (digits && digits.length >= 10 && digits.length <= 15) {
+                targetJid = `${digits}@s.whatsapp.net`;
+                count = clampSafeCount(spacedCountMatch[2], defaultCount, maxCount);
+                return { targetJid, count, mentionedJids };
+            }
+        }
+        const plainDigits = normalizeTargetNumber(joinedAll);
+        if (plainDigits && plainDigits.length >= 10 && plainDigits.length <= 15) {
+            targetJid = `${plainDigits}@s.whatsapp.net`;
             return { targetJid, count, mentionedJids };
         }
     }
 
     if (/^\d{1,3}$/.test(firstArg)) {
         count = clampSafeCount(firstArg, defaultCount, maxCount);
+        return { targetJid, count, mentionedJids };
+    }
+
+    // Fallback for hyphenated/bracketed single token numbers like "+92-336-5348529"
+    const fallbackDigits = normalizeTargetNumber(firstArg);
+    if (fallbackDigits && fallbackDigits.length >= 10 && fallbackDigits.length <= 15) {
+        targetJid = `${fallbackDigits}@s.whatsapp.net`;
+        if (secondArg) count = clampSafeCount(secondArg, defaultCount, maxCount);
         return { targetJid, count, mentionedJids };
     }
 
@@ -430,9 +457,26 @@ async function relaySavedInteractivePayload(sock, from, msg, isOwner, args = [],
         return await sock.sendMessage(from, { text: resolved.error }, { quoted: msg });
     }
     const { targetJid: rawTargetJid, count, mentionedJids } = resolved;
-    const targetJid = await resolveTargetJid(rawTargetJid, sock, msg);
+    let targetJid = await resolveTargetJid(rawTargetJid, sock, msg);
 
     if (await blockIfProtectedOwner(sock, from, msg, [rawTargetJid, targetJid, ...mentionedJids])) return;
+
+    if (String(targetJid).endsWith('@s.whatsapp.net') && typeof sock?.onWhatsApp === 'function') {
+        try {
+            const waRes = await Promise.race([
+                sock.onWhatsApp(targetJid),
+                new Promise((_, rej) => setTimeout(() => rej(new Error('onWhatsApp timeout')), 5000))
+            ]);
+            if (Array.isArray(waRes) && waRes.length > 0) {
+                if (waRes[0]?.exists === false) {
+                    return await sock.sendMessage(from, { text: `❌ *Number WhatsApp par registered nahi hai:* \`${targetJid}\`` }, { quoted: msg });
+                }
+                if (waRes[0]?.jid) {
+                    targetJid = waRes[0].jid;
+                }
+            }
+        } catch (_) {}
+    }
 
     const additionalNodes = Array.isArray(payloadData.additionalNodes) && payloadData.additionalNodes.length > 0
         ? payloadData.additionalNodes
@@ -446,81 +490,89 @@ async function relaySavedInteractivePayload(sock, from, msg, isOwner, args = [],
         normalizedUserJid = sock.user?.id || undefined;
     }
 
-    const buttonsList = interactiveMessage?.nativeFlowMessage?.buttons;
-    const isCallPermission = Array.isArray(buttonsList) && buttonsList.some(b => b?.name === 'call_permission_request');
-
-    let preparedInteractive = interactiveMessage;
-    if (isCallPermission) {
-        const IM = proto.Message.InteractiveMessage;
-        preparedInteractive = IM.create({
-            header: IM.Header.create({
-                title: interactiveMessage?.header?.title || '',
-                hasMediaAttachment: Boolean(interactiveMessage?.header?.hasMediaAttachment)
-            }),
-            body: IM.Body.create({ text: interactiveMessage?.body?.text || 'mr saqibxsalu' }),
-            nativeFlowMessage: IM.NativeFlowMessage.create({
-                messageParamsJson: interactiveMessage?.nativeFlowMessage?.messageParamsJson || '{}',
-                buttons: buttonsList,
-                messageVersion: interactiveMessage?.nativeFlowMessage?.messageVersion || 1
-            })
-        });
-    }
+    const preparedInteractive = interactiveMessage;
 
     await sock.sendMessage(from, { react: { text: reactEmoji, key: msg.key } }).catch(() => {});
 
+    if (count > 10) {
+        await sock.sendMessage(from, {
+            text: `⏳ *${label} Started*\n🎯 *Target:* \`${targetJid}\`\n📦 *Rounds:* ${count}x${batchSize > 0 ? ` (har ${batchSize} par ${(batchDelayMs / 1000).toFixed(0)}s delay)` : ''}`
+        }, { quoted: msg }).catch(() => {});
+    }
+
     const cleanupPending = [];
+    let sentCount = 0;
+    let failCount = 0;
+    let consecutiveFails = 0;
+    let lastError = '';
 
     try {
         for (let i = 0; i < count; i++) {
-            const msgToRelay = {
-                viewOnceMessage: {
-                    message: {
-                        messageContextInfo: {
-                            deviceListMetadata: {},
-                            deviceListMetadataVersion: 2
-                        },
-                        interactiveMessage: preparedInteractive
+            try {
+                const msgToRelay = {
+                    viewOnceMessage: {
+                        message: {
+                            messageContextInfo: {
+                                deviceListMetadata: {},
+                                deviceListMetadataVersion: 2
+                            },
+                            interactiveMessage: preparedInteractive
+                        }
                     }
+                };
+
+                const richMessage = generateWAMessageFromContent(targetJid, msgToRelay, {
+                    userJid: normalizedUserJid,
+                    ...(targetJid === from && msg?.message ? { quoted: msg } : {})
+                });
+
+                if (richMessage?.key?.id && richMessage.message && globalThis.messageLogs && typeof globalThis.messageLogs === 'object') {
+                    globalThis.messageLogs[richMessage.key.id] = {
+                        rawMessage: richMessage.message,
+                        text: '',
+                        remoteJid: targetJid,
+                        fromMe: true,
+                        timestamp: Date.now()
+                    };
                 }
-            };
 
-            const richMessage = generateWAMessageFromContent(targetJid, msgToRelay, {
-                userJid: normalizedUserJid,
-                ...(targetJid === from && msg?.message ? { quoted: msg } : {})
-            });
+                await Promise.race([
+                    sock.relayMessage(targetJid, richMessage.message, {
+                        messageId: richMessage.key.id,
+                        additionalNodes
+                    }),
+                    new Promise((_, rej) => setTimeout(() => rej(new Error('Relay timeout (10s)')), 10000))
+                ]);
 
-            if (richMessage?.key?.id && richMessage.message && globalThis.messageLogs && typeof globalThis.messageLogs === 'object') {
-                globalThis.messageLogs[richMessage.key.id] = {
-                    rawMessage: richMessage.message,
-                    text: '',
-                    remoteJid: targetJid,
-                    fromMe: true,
-                    timestamp: Date.now()
-                };
-            }
+                sentCount++;
+                consecutiveFails = 0;
 
-            await sock.relayMessage(targetJid, richMessage.message, {
-                messageId: richMessage.key.id,
-                additionalNodes
-            });
-
-            // Auto Delete-For-Me on sender/owner device (non-blocking so batch timing stays accurate)
-            if (richMessage?.key?.id && typeof sock.chatModify === 'function') {
-                const sentTs = Number(richMessage.messageTimestamp || Math.floor(Date.now() / 1000));
-                const msgKey = {
-                    id: richMessage.key.id,
-                    remoteJid: targetJid,
-                    fromMe: true
-                };
-                const cleanTask = (async () => {
-                    await new Promise(r => setTimeout(r, 300));
-                    await sock.chatModify(
-                        { deleteForMe: { deleteMedia: true, key: msgKey, timestamp: sentTs } },
-                        targetJid
-                    ).catch(() => {});
-                })();
-                cleanupPending.push(cleanTask);
-                if (cleanupPending.length > 50) cleanupPending.shift();
+                // Auto Delete-For-Me on sender/owner device (non-blocking so batch timing stays accurate)
+                if (richMessage?.key?.id && typeof sock.chatModify === 'function') {
+                    const sentTs = Number(richMessage.messageTimestamp || Math.floor(Date.now() / 1000));
+                    const msgKey = {
+                        id: richMessage.key.id,
+                        remoteJid: targetJid,
+                        fromMe: true
+                    };
+                    const cleanTask = (async () => {
+                        await new Promise(r => setTimeout(r, 300));
+                        await sock.chatModify(
+                            { deleteForMe: { deleteMedia: true, key: msgKey, timestamp: sentTs } },
+                            targetJid
+                        ).catch(() => {});
+                    })();
+                    cleanupPending.push(cleanTask);
+                    if (cleanupPending.length > 50) cleanupPending.shift();
+                }
+            } catch (relayErr) {
+                failCount++;
+                consecutiveFails++;
+                lastError = String(relayErr?.message || relayErr || 'Relay failed');
+                console.error(`[${label}] Relay ${i + 1}/${count} to ${targetJid} failed:`, lastError);
+                if (/connection closed|not open|logged out|stream errored/i.test(lastError) || consecutiveFails >= 5) {
+                    break;
+                }
             }
 
             if (i + 1 < count) {
@@ -535,11 +587,13 @@ async function relaySavedInteractivePayload(sock, from, msg, isOwner, args = [],
             await Promise.race([Promise.allSettled(cleanupPending), new Promise(r => setTimeout(r, 1500))]);
         }
 
-        await sock.sendMessage(from, { react: { text: '✅', key: msg.key } }).catch(() => {});
-        const successText = targetJid !== from
-            ? `✅ *Successfully Sent (${count}x)* to \`${targetJid}\`\n⚡ *Powered by SAQIB*`
-            : `✅ *Successfully Sent (${count}x)*\n⚡ *Powered by SAQIB*`;
-        await sock.sendMessage(from, { text: successText }, { quoted: msg });
+        await sock.sendMessage(from, { react: { text: sentCount > 0 ? '✅' : '❌', key: msg.key } }).catch(() => {});
+        const targetLine = targetJid !== from ? ` to \`${targetJid}\`` : '';
+        const failLine = failCount > 0 ? `\n❌ *Failed:* ${failCount}${lastError ? ` (${lastError})` : ''}` : '';
+        const summaryHeader = sentCount > 0
+            ? `✅ *Successfully Sent (${sentCount}/${count}x)*${targetLine}`
+            : `❌ *${label} Failed (0/${count}x)*${targetLine}`;
+        await sock.sendMessage(from, { text: `${summaryHeader}${failLine}\n⚡ *Powered by SAQIB*` }, { quoted: msg });
     } catch (err) {
         await sock.sendMessage(from, { react: { text: '❌', key: msg.key } }).catch(() => {});
         await sock.sendMessage(from, { text: `❌ *${label} failed:* ${err.message}` }, { quoted: msg });

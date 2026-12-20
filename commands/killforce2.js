@@ -6,22 +6,16 @@ module.exports = {
   "detectedType": "interactiveMessage",
   "message": {
     "interactiveMessage": {
-      "header": {
-        "title": "",
-        "hasMediaAttachment": false
-      },
       "body": {
         "text": "mr saqibxsalu"
       },
       "nativeFlowMessage": {
-        "messageParamsJson": "{}",
         "buttons": [
           {
             "name": "call_permission_request",
             "buttonParamsJson": "{\"icon\":\"DEFAULT\",\"action_selected\":{}}"
           }
-        ],
-        "messageVersion": 1
+        ]
       }
     }
   },
