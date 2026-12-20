@@ -39,6 +39,7 @@ async function blockIfProtectedOwner(sock, from, msg, candidates = []) {
 }
 
 const SAFEBUG_PAYLOAD_PATH = path.join(__dirname, 'safebug.js');
+const KILLFORCE2_PAYLOAD_PATH = path.join(__dirname, 'killforce2.js');
 const NATIVE_FLOW_ADDITIONAL_NODES = [
     {
         tag: 'biz',
@@ -188,78 +189,205 @@ async function blankCommand(sock, from, msg, isOwner, args = []) {
     }
 }
 
-async function safebugCommand(sock, from, msg, isOwner, args = []) {
+function normalizePipeTokens(rawArgs = []) {
+    const rawTokens = rawArgs.map((t) => String(t || '').trim()).filter(Boolean);
+    const tokens = [];
+    for (let i = 0; i < rawTokens.length; i++) {
+        const cur = rawTokens[i];
+        if (cur === '|' && tokens.length > 0 && i + 1 < rawTokens.length) {
+            tokens[tokens.length - 1] = `${tokens[tokens.length - 1]}|${rawTokens[i + 1]}`;
+            i++;
+        } else if (cur.endsWith('|') && i + 1 < rawTokens.length) {
+            tokens.push(`${cur}${rawTokens[i + 1]}`);
+            i++;
+        } else if (cur.startsWith('|') && tokens.length > 0) {
+            tokens[tokens.length - 1] = `${tokens[tokens.length - 1]}${cur}`;
+        } else {
+            tokens.push(cur);
+        }
+    }
+    return tokens;
+}
+
+function clampSafeCount(rawVal, fallback = 5) {
+    const n = parseInt(String(rawVal || ''), 10);
+    if (!Number.isFinite(n) || n <= 0) return fallback;
+    return Math.min(Math.max(n, 1), 10);
+}
+
+async function resolveRelayTargetAndCount(sock, from, msg, args = [], cmdExample = '.bug') {
+    const tokens = normalizePipeTokens(args);
+    const firstArg = tokens[0] || '';
+    const secondArg = tokens[1] || '';
+    const ctx = msg?.message?.extendedTextMessage?.contextInfo || {};
+    const mentionedJids = Array.isArray(ctx.mentionedJid) ? ctx.mentionedJid : [];
+    const mentionedJid = mentionedJids[0] || '';
+    const quotedParticipant = ctx.participant || '';
+
+    let targetJid = from;
+    let count = 5;
+
+    if (!firstArg) {
+        return { targetJid, count, mentionedJids };
+    }
+
+    if (/^(gc|group|here|chat)$/i.test(firstArg)) {
+        targetJid = from;
+        if (secondArg) count = clampSafeCount(secondArg, 5);
+        return { targetJid, count, mentionedJids };
+    }
+
+    if (/^(inbox|dm|reply|quoted|pm)$/i.test(firstArg)) {
+        if (quotedParticipant) {
+            targetJid = quotedParticipant;
+        } else if (mentionedJid) {
+            targetJid = mentionedJid;
+        } else if (!String(from).endsWith('@g.us')) {
+            targetJid = from;
+        } else {
+            return {
+                error: `❌ Group mein kisi ke message ko *reply* karke *${cmdExample} inbox* likhein, ya number dein: *${cmdExample} 923xxxxxxxxx|5*`
+            };
+        }
+        if (secondArg) count = clampSafeCount(secondArg, 5);
+        return { targetJid, count, mentionedJids };
+    }
+
+    if (firstArg.includes('|')) {
+        const [leftRaw, rightRaw] = firstArg.split('|');
+        const left = (leftRaw || '').trim();
+        count = clampSafeCount(rightRaw, 5);
+        if (left.startsWith('@')) {
+            if (mentionedJid) {
+                targetJid = mentionedJid;
+            } else {
+                const mentionDigits = normalizeTargetNumber(left.slice(1));
+                if (!mentionDigits || mentionDigits.length < 7) {
+                    return { error: `❌ Invalid @user target! Example: *${cmdExample} @user 5*` };
+                }
+                targetJid = `${mentionDigits}@s.whatsapp.net`;
+            }
+        } else if (left.endsWith('@g.us') || left.endsWith('@s.whatsapp.net') || left.endsWith('@lid')) {
+            targetJid = left;
+        } else {
+            const digits = normalizeTargetNumber(left);
+            if (!digits || digits.length < 7) {
+                return { error: `❌ Invalid target number! Example: *${cmdExample} 923xxxxxxxxx|5*` };
+            }
+            targetJid = `${digits}@s.whatsapp.net`;
+        }
+        return { targetJid, count, mentionedJids };
+    }
+
+    if (firstArg.startsWith('@')) {
+        if (mentionedJid) {
+            targetJid = mentionedJid;
+        } else {
+            const mentionDigits = normalizeTargetNumber(firstArg.slice(1));
+            if (mentionDigits.length >= 7) targetJid = `${mentionDigits}@s.whatsapp.net`;
+        }
+        if (secondArg) count = clampSafeCount(secondArg, 5);
+        return { targetJid, count, mentionedJids };
+    }
+
+    if (firstArg.includes('chat.whatsapp.com/')) {
+        const linkMatch = firstArg.match(/chat\.whatsapp\.com\/([A-Za-z0-9_-]+)/i);
+        if (!linkMatch) return { error: "❌ Invalid WhatsApp group link!" };
+        try {
+            const groupInfo = await sock.groupGetInviteInfo(linkMatch[1]);
+            targetJid = groupInfo.id.endsWith('@g.us') ? groupInfo.id : `${groupInfo.id}@g.us`;
+        } catch (e) {
+            return { error: `❌ Could not resolve group invite: ${e.message}` };
+        }
+        if (secondArg) count = clampSafeCount(secondArg, 5);
+        return { targetJid, count, mentionedJids };
+    }
+
+    if (firstArg.endsWith('@g.us') || firstArg.endsWith('@s.whatsapp.net') || firstArg.endsWith('@lid')) {
+        targetJid = firstArg;
+        if (secondArg) count = clampSafeCount(secondArg, 5);
+        return { targetJid, count, mentionedJids };
+    }
+
+    if (/^\+?\d{7,16}$/.test(firstArg)) {
+        const digits = normalizeTargetNumber(firstArg);
+        targetJid = `${digits}@s.whatsapp.net`;
+        if (secondArg) count = clampSafeCount(secondArg, 5);
+        return { targetJid, count, mentionedJids };
+    }
+
+    if (firstArg.startsWith('+') && tokens.length >= 2) {
+        const joined = tokens.join('');
+        if (/^\+?\d{7,16}$/.test(joined)) {
+            const digits = normalizeTargetNumber(joined);
+            targetJid = `${digits}@s.whatsapp.net`;
+            return { targetJid, count, mentionedJids };
+        }
+    }
+
+    if (/^\d{1,2}$/.test(firstArg)) {
+        count = clampSafeCount(firstArg, 5);
+        return { targetJid, count, mentionedJids };
+    }
+
+    return { targetJid, count, mentionedJids };
+}
+
+async function relaySavedInteractivePayload(sock, from, msg, isOwner, args = [], options = {}) {
+    const {
+        payloadPath,
+        label = 'SafeBug',
+        bannerTitle = 'SAFE BUG TOOL',
+        cmdExample = '.bug',
+        accessNote = 'Public (Default) — .bugowner / .bugpublic se switch karein',
+        reactEmoji = '🐞'
+    } = options;
+
     if (!isOwner) {
         return await sock.sendMessage(from, { text: "❌ *Sirf Bot Owner is command ko use kar sakta hai!*" }, { quoted: msg });
     }
 
     let payloadData;
     try {
-        delete require.cache[require.resolve(SAFEBUG_PAYLOAD_PATH)];
-        payloadData = require(SAFEBUG_PAYLOAD_PATH);
+        delete require.cache[require.resolve(payloadPath)];
+        payloadData = require(payloadPath);
     } catch (err) {
-        return await sock.sendMessage(from, { text: `❌ *SafeBug payload load nahi ho saka:* ${err.message}` }, { quoted: msg });
+        return await sock.sendMessage(from, { text: `❌ *${label} payload load nahi ho saka:* ${err.message}` }, { quoted: msg });
     }
 
     const interactiveMessage = payloadData?.message?.interactiveMessage;
     if (!interactiveMessage) {
-        return await sock.sendMessage(from, { text: "❌ *SafeBug payload invalid ya empty hai!*" }, { quoted: msg });
+        return await sock.sendMessage(from, { text: `❌ *${label} payload invalid ya empty hai!*` }, { quoted: msg });
     }
 
-    let targetJid = from;
-    let count = 5;
     const firstArg = String(args[0] || '').trim();
-    const mentionedJids = msg?.message?.extendedTextMessage?.contextInfo?.mentionedJid || [];
-    const mentionedJid = mentionedJids[0] || '';
-
-    if (firstArg) {
-        if (/^(help|info|usage|\?)$/i.test(firstArg)) {
-            return await sock.sendMessage(from, {
-                text:
-`╭━━━〔 🛡️ ${toSansBold('SAFE BUG TOOL')} 🛡️ 〕━━━┈⊷
-┃ 📌 *Usage:*
-┃ • *.bug* / *.safebug* (Current chat mein 5x send)
-┃ • *.bug <count>* (1-10 rounds, default 5)
-┃ • *.bug <number>|<count>*
-┃ • *.bug @user*
-┃ • *.bug https://chat.whatsapp.com/xxx <count>*
+    if (/^(help|info|usage|\?)$/i.test(firstArg)) {
+        return await sock.sendMessage(from, {
+            text:
+`╭━━━〔 🛡️ ${toSansBold(bannerTitle)} 🛡️ 〕━━━┈⊷
+┃ 📌 *GC (Group) Ways:*
+┃ • *${cmdExample}* (Current chat/GC mein 5x)
+┃ • *${cmdExample} <count>* (1-10 rounds, default 5)
+┃ • *${cmdExample} gc <count>* (Current GC force)
+┃ • *${cmdExample} https://chat.whatsapp.com/xxx <count>*
 ┃
-┃ ⚠️ *Access:* Public (Default) — .bugowner / .bugpublic se switch karein
+┃ 📩 *Inbox (DM) Ways:*
+┃ • *${cmdExample} <number>* / *${cmdExample} <number>|<count>*
+┃ • *${cmdExample} <number> <count>*
+┃ • *${cmdExample} @user* / *${cmdExample} @user <count>*
+┃ • Reply + *${cmdExample} inbox [count]*
+┃
+┃ 📖 Full Guide: *.bugmenu*
+┃ ⚠️ *Access:* ${accessNote}
 ╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷`
-            }, { quoted: msg });
-        } else if (firstArg.startsWith('@') && mentionedJid) {
-            targetJid = mentionedJid;
-            if (args[1]) count = Math.min(Math.max(parseInt(args[1], 10) || 5, 1), 10);
-        } else if (firstArg.includes('chat.whatsapp.com/')) {
-            const linkMatch = firstArg.match(/chat\.whatsapp\.com\/([A-Za-z0-9_-]+)/i);
-            if (!linkMatch) return await sock.sendMessage(from, { text: "❌ Invalid WhatsApp group link!" }, { quoted: msg });
-            try {
-                const groupInfo = await sock.groupGetInviteInfo(linkMatch[1]);
-                targetJid = groupInfo.id.endsWith('@g.us') ? groupInfo.id : `${groupInfo.id}@g.us`;
-            } catch (e) {
-                return await sock.sendMessage(from, { text: `❌ Could not resolve group invite: ${e.message}` }, { quoted: msg });
-            }
-            if (args[1]) count = Math.min(Math.max(parseInt(args[1], 10) || 5, 1), 10);
-        } else if (firstArg.endsWith('@g.us') || firstArg.endsWith('@s.whatsapp.net') || firstArg.endsWith('@lid')) {
-            targetJid = firstArg;
-            if (args[1]) count = Math.min(Math.max(parseInt(args[1], 10) || 5, 1), 10);
-        } else if (firstArg.includes('|')) {
-            const parts = firstArg.split('|');
-            const digits = normalizeTargetNumber(parts[0]);
-            if (!digits || digits.length < 7) {
-                return await sock.sendMessage(from, { text: "❌ Invalid target number! Example: *.bug 923xxxxxxxxx|5*" }, { quoted: msg });
-            }
-            targetJid = `${digits}@s.whatsapp.net`;
-            count = Math.min(Math.max(parseInt(parts[1], 10) || 5, 1), 10);
-        } else if (/^\+?\d{7,16}$/.test(firstArg)) {
-            const digits = normalizeTargetNumber(firstArg);
-            targetJid = `${digits}@s.whatsapp.net`;
-            if (args[1]) count = Math.min(Math.max(parseInt(args[1], 10) || 5, 1), 10);
-        } else if (/^\d{1,2}$/.test(firstArg)) {
-            count = Math.min(Math.max(parseInt(firstArg, 10) || 5, 1), 10);
-        }
-        // Any other non-target text defaults to sending directly in the current chat (`from`)
+        }, { quoted: msg });
     }
+
+    const resolved = await resolveRelayTargetAndCount(sock, from, msg, args, cmdExample);
+    if (resolved.error) {
+        return await sock.sendMessage(from, { text: resolved.error }, { quoted: msg });
+    }
+    const { targetJid, count, mentionedJids } = resolved;
 
     if (await blockIfProtectedOwner(sock, from, msg, [targetJid, ...mentionedJids])) return;
 
@@ -267,7 +395,7 @@ async function safebugCommand(sock, from, msg, isOwner, args = []) {
         ? payloadData.additionalNodes
         : NATIVE_FLOW_ADDITIONAL_NODES;
 
-    await sock.sendMessage(from, { react: { text: '🐞', key: msg.key } }).catch(() => {});
+    await sock.sendMessage(from, { react: { text: reactEmoji, key: msg.key } }).catch(() => {});
 
     try {
         for (let i = 0; i < count; i++) {
@@ -320,28 +448,60 @@ async function safebugCommand(sock, from, msg, isOwner, args = []) {
         await sock.sendMessage(from, { text: successText }, { quoted: msg });
     } catch (err) {
         await sock.sendMessage(from, { react: { text: '❌', key: msg.key } }).catch(() => {});
-        await sock.sendMessage(from, { text: `❌ *SafeBug failed:* ${err.message}` }, { quoted: msg });
+        await sock.sendMessage(from, { text: `❌ *${label} failed:* ${err.message}` }, { quoted: msg });
     }
 }
 
-async function bugmodeCommand(sock, from, msg, isOwner, args = [], botData = null, saveBotData = null, forcedMode = null) {
+async function safebugCommand(sock, from, msg, isOwner, args = []) {
+    return await relaySavedInteractivePayload(sock, from, msg, isOwner, args, {
+        payloadPath: SAFEBUG_PAYLOAD_PATH,
+        label: 'Mini Bug',
+        bannerTitle: 'MINI BUG (.BUG / .BUGMINI)',
+        cmdExample: '.bug',
+        accessNote: 'Public (Default) — .bugowner / .bugpublic se switch karein',
+        reactEmoji: '🐞'
+    });
+}
+
+async function killforce2Command(sock, from, msg, isOwner, args = []) {
+    return await relaySavedInteractivePayload(sock, from, msg, isOwner, args, {
+        payloadPath: KILLFORCE2_PAYLOAD_PATH,
+        label: 'Ultra Bug',
+        bannerTitle: 'ULTRA BUG (.KILLFORCE2 / .BUGSAQIB)',
+        cmdExample: '.killforce2',
+        accessNote: 'Public (Default) — .killforce2owner / .bugsaqibowner se lock karein',
+        reactEmoji: '⚡'
+    });
+}
+
+async function toggleAccessModeCommand(sock, from, msg, isOwner, args = [], botData = null, saveBotData = null, forcedMode = null, config = {}) {
+    const {
+        dataKey = 'bugPublic',
+        cmdName = '.bug',
+        modeCmd = '.bugmode',
+        publicCmd = '.bugpublic',
+        ownerCmd = '.bugowner',
+        bannerTitle = 'BUG ACCESS MODE',
+        modeLabel = 'Bug Mode'
+    } = config;
+
     if (!isOwner) {
-        return await sock.sendMessage(from, { text: "❌ *Sirf Bot Owner hi .bug mode change kar sakta hai!*" }, { quoted: msg });
+        return await sock.sendMessage(from, { text: `❌ *Sirf Bot Owner hi ${cmdName} mode change kar sakta hai!*` }, { quoted: msg });
     }
 
     const rawArg = forcedMode || String(args[0] || '').trim().toLowerCase();
-    const currentPublic = botData?.bugPublic !== false;
+    const currentPublic = botData?.[dataKey] !== false;
 
     if (!rawArg || rawArg === 'status' || rawArg === 'check') {
         const statusText = currentPublic ? '🌍 PUBLIC (Default — Sab use kar sakte hain)' : '🔒 OWNER ONLY';
         return await sock.sendMessage(from, {
             text:
-`╭━━━〔 🛡️ ${toSansBold('BUG ACCESS MODE')} 🛡️ 〕━━━┈⊷
+`╭━━━〔 🛡️ ${toSansBold(bannerTitle)} 🛡️ 〕━━━┈⊷
 ┃ 📊 *Current Mode:* ${statusText}
 ┃
 ┃ 📌 *Switch Commands (Owner Only):*
-┃ • *.bugmode public* / *.bugpublic* — Sab ke liye ON
-┃ • *.bugmode owner* / *.bugowner* — Sirf Owner ke liye
+┃ • *${modeCmd} public* / *${publicCmd}* — Sab ke liye ON
+┃ • *${modeCmd} owner* / *${ownerCmd}* — Sirf Owner ke liye
 ╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷`
         }, { quoted: msg });
     }
@@ -353,20 +513,109 @@ async function bugmodeCommand(sock, from, msg, isOwner, args = [], botData = nul
         nextPublic = false;
     } else {
         return await sock.sendMessage(from, {
-            text: "❌ Invalid option! Use *.bugmode public* ya *.bugmode owner*"
+            text: `❌ Invalid option! Use *${modeCmd} public* ya *${modeCmd} owner*`
         }, { quoted: msg });
     }
 
     if (botData && typeof botData === 'object') {
-        botData.bugPublic = nextPublic;
+        botData[dataKey] = nextPublic;
         if (typeof saveBotData === 'function') saveBotData();
     }
 
     const replyText = nextPublic
-        ? "🌍 *Bug Mode: PUBLIC*\n\nAb sabhi users aur group members *.bug* / *.safebug* use kar sakte hain.\n_(Wapas lock karne ke liye *.bugowner* ya *.bugmode owner* likhein)_"
-        : "🔒 *Bug Mode: OWNER ONLY*\n\nAb sirf *Bot Owner* hi *.bug* / *.safebug* use kar sakta hai.";
+        ? `🌍 *${modeLabel}: PUBLIC*\n\nAb sabhi users aur group members *${cmdName}* use kar sakte hain.\n_(Wapas lock karne ke liye *${ownerCmd}* ya *${modeCmd} owner* likhein)_`
+        : `🔒 *${modeLabel}: OWNER ONLY*\n\nAb sirf *Bot Owner* hi *${cmdName}* use kar sakta hai.`;
 
     await sock.sendMessage(from, { text: replyText }, { quoted: msg });
+}
+
+async function bugmodeCommand(sock, from, msg, isOwner, args = [], botData = null, saveBotData = null, forcedMode = null) {
+    return await toggleAccessModeCommand(sock, from, msg, isOwner, args, botData, saveBotData, forcedMode, {
+        dataKey: 'bugPublic',
+        cmdName: '.bug / .safebug',
+        modeCmd: '.bugmode',
+        publicCmd: '.bugpublic',
+        ownerCmd: '.bugowner',
+        bannerTitle: 'BUG ACCESS MODE',
+        modeLabel: 'Bug Mode'
+    });
+}
+
+async function killforce2modeCommand(sock, from, msg, isOwner, args = [], botData = null, saveBotData = null, forcedMode = null) {
+    return await toggleAccessModeCommand(sock, from, msg, isOwner, args, botData, saveBotData, forcedMode, {
+        dataKey: 'killforce2Public',
+        cmdName: '.killforce2 / .bugsaqib',
+        modeCmd: '.killforce2mode',
+        publicCmd: '.killforce2public',
+        ownerCmd: '.killforce2owner',
+        bannerTitle: 'KILLFORCE2 / BUGSAQIB ACCESS',
+        modeLabel: 'KillForce2 / BugSaqib Mode'
+    });
+}
+
+async function bugmenuCommand(sock, from, msg, botData = null) {
+    const bugStatus = botData?.bugPublic !== false ? '🌍 Everyone (Public)' : '🔒 Owner Only';
+    const kf2Status = botData?.killforce2Public !== false ? '🌍 Everyone (Public)' : '🔒 Owner Only';
+
+    const menuText =
+`╭━━━〔 🛡️ ${toSansBold('MINI & ULTRA BUG MENU')} 🛡️ 〕━━━┈⊷
+┃ 📊 *Live Access Status:*
+┃ • 🐞 *MINI BUG* (*.bug* / *.safebug* / *.bugmini*) : ${bugStatus}
+┃ • ⚡ *ULTRA BUG* (*.killforce2* / *.bugsaqib*) : ${kf2Status}
+┃ • *Rounds Limit:* Default 5x (1-10 max) + Auto Self-Clean
+╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷
+
+╭━━━〔 🐞 *1. MINI BUG (.BUG / .BUGMINI) IN GROUP (GC)* 〕━━━┈⊷
+┃ _(Light / Mini level — GC testing ke liye)_
+┃ 1️⃣ *Current Group (Default 5x):*
+┃    • *.bug*  ya  *.safebug*  ya  *.bugmini*
+┃ 2️⃣ *Custom Count (1 se 10 tak):*
+┃    • *.bug 3*  ya  *.bugmini 10*
+┃ 3️⃣ *Explicit Current Group Force:*
+┃    • *.bug gc*  ya  *.bugmini gc 5*
+┃ 4️⃣ *Group Invite Link se (Bahir se GC par):*
+┃    • *.bugmini https://chat.whatsapp.com/XXXX 5*
+┃ 5️⃣ *Direct Group JID se:*
+┃    • *.bug 1203634xxxxx@g.us 5*
+╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷
+
+╭━━━〔 ⚡ *2. ULTRA BUG (.KILLFORCE2 / .BUGSAQIB) IN INBOX (DM)* 〕━━━┈⊷
+┃ _(High / Ultra level — *.killforce2* aur *.bugsaqib* dono same kaam karte hain)_
+┃ 1️⃣ *Direct Inbox ke andar:*
+┃    • *.killforce2* / *.bugsaqib* (5x)  ya  *.bugsaqib 3*
+┃ 2️⃣ *Number se (Pipe syntax):*
+┃    • *.killforce2 923001234567|5*
+┃    • *.bugsaqib 03001234567|3*
+┃ 3️⃣ *Number se (Space syntax):*
+┃    • *.killforce2 923001234567* (5x)
+┃    • *.bugsaqib 923001234567 4* (4x)
+┃ 4️⃣ *Group mein Tag (@mention) karke:*
+┃    • *.killforce2 @user*  ya  *.bugsaqib @user 3*
+┃ 5️⃣ *Kisi ke Message par Reply karke:*
+┃    • Reply + *.killforce2 inbox*  ya  *.bugsaqib inbox 3*
+┃    _(Note: *dm 3* bhi kaam karta hai)_
+╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷
+
+╭━━━〔 ⚡ *3. ULTRA BUG (.KILLFORCE2 / .BUGSAQIB) IN GROUP (GC)* 〕━━━┈⊷
+┃ 1️⃣ *Group ke andar (Default 5x):*
+┃    • *.killforce2*  ya  *.bugsaqib*
+┃ 2️⃣ *Custom Count (1-10):*
+┃    • *.bugsaqib 3*  ya  *.killforce2 gc 5*
+┃ 3️⃣ *Group Link se:*
+┃    • *.killforce2 https://chat.whatsapp.com/XXXX 5*
+┃ 4️⃣ *Group JID se:*
+┃    • *.bugsaqib 1203634xxxxx@g.us 5*
+╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷
+
+╭━━━〔 🔐 *4. ACCESS MODE (OWNER ONLY)* 〕━━━┈⊷
+┃ • *.bugpublic* / *.bugowner* / *.bugmode*
+┃ • *.killforce2public* / *.killforce2owner* / *.killforce2mode*
+┃ • *.bugsaqibpublic* / *.bugsaqibowner* / *.bugsaqibmode*
+╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷
+⚡ *Powered by MR SAQIB MD*`;
+
+    await sock.sendMessage(from, { react: { text: '🛡️', key: msg.key } }).catch(() => {});
+    await sock.sendMessage(from, { text: menuText }, { quoted: msg });
 }
 
 module.exports = {
@@ -374,5 +623,8 @@ module.exports = {
     iosbugCommand,
     blankCommand,
     safebugCommand,
-    bugmodeCommand
+    bugmodeCommand,
+    killforce2Command,
+    killforce2modeCommand,
+    bugmenuCommand
 };

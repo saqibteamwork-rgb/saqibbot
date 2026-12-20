@@ -91,7 +91,8 @@ async function sendCategoryButtonMenu(sock, from, msg, botName = 'MR SAQIB MD', 
         `*${botName}*\n` +
         `📁 Categories (${BUTTON_CATEGORIES.length}) · ${totalCmds} commands\n` +
         `Kisi bhi category par tap karo\n` +
-        `👇`;
+        `👇\n` +
+        `💡 *Type to check:* ${cleanPrefix}menumd | ${cleanPrefix}menubug`;
 
     const metaAiQuote = buildMetaAiQuote(botName, config.OWNER_NUMBER || '923286037243');
 
@@ -195,7 +196,8 @@ async function sendCategoryButtonMenu(sock, from, msg, botName = 'MR SAQIB MD', 
             `📁 *Categories (${BUTTON_CATEGORIES.length}) · ${totalCmds} commands*\n` +
             `Kisi bhi category par tap karein ya command likhein:\n\n` +
             BUTTON_CATEGORIES.map(c => `• *${c.icon} ${c.name} (${c.count})* 👉 \`${cleanPrefix}menu ${c.filter}\``).join('\n') +
-            `\n\n> *Powered By ${ownerName}*`;
+            `\n\n💡 *Type to check:* ${cleanPrefix}menumd | ${cleanPrefix}menubug` +
+            `\n> *Powered By ${ownerName}*`;
 
         await sock.sendMessage(from, { text: fallbackText }, { quoted: msg }).catch(() => {});
         return false;

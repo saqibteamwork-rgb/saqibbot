@@ -194,7 +194,8 @@ async function sendMetaAiButtonMenu(sock, from, msg, botName = 'MR SAQIB MD', ow
     }
 
     bodyText +=
-        `📚 *Use ${cleanPrefix}allmenu to browse all commands.*`;
+        `📚 *Use ${cleanPrefix}allmenu to browse all commands.*\n` +
+        `💡 *Type to check:* *${cleanPrefix}menumd* | *${cleanPrefix}menubug*`;
 
     const metaAiQuote = buildMetaAiQuote(botName, config.OWNER_NUMBER || '923286037243');
 

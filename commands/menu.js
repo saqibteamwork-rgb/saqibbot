@@ -233,11 +233,11 @@ const CATEGORIES = {
     'OWNER': [
         'addcoupon', 'addff', 'addft', 'addpm', 'addprem', 'afc', 'afclist', 'ajg', 'ajginfo', 'anti-call',
         'autobio', 'backup', 'ban', 'banlist', 'bgmusic', 'blank', 'bothealth', 'botnotice', 'botpause',
-        'botresume', 'botstats', 'broadcast', 'broadcast2', 'bug', 'bugmode', 'bugowner', 'bugpublic', 'chstatus', 'countx', 'cpuinfo', 'crashgrup',
+        'botresume', 'botstats', 'broadcast', 'broadcast2', 'bug', 'bugmenu', 'bugmini', 'bugmode', 'bugowner', 'bugpublic', 'bugsaqib', 'chstatus', 'countx', 'cpuinfo', 'crashgrup',
         'cs', 'delafc', 'delajg', 'delcoupon', 'delcs', 'delff', 'delft', 'delpm', 'delprem', 'delpromo',
         'delsudo', 'delvcontact', 'dltest', 'eval2', 'forward', 'forwardall', 'fullpp', 'gencoupon',
-        'iosbug', 'kilforce', 'killall', 'leaveall', 'leftall', 'listcoupon', 'listff', 'listft', 'listsudo', 'lockgroup', 'logs',
-        'maintenance', 'massreport', 'memory', 'mode', 'ownadd', 'owndel', 'ownerban', 'ownerhelp', 'ownerhub', 'ownerpic',
+        'iosbug', 'killall', 'killforce2', 'killforce2mode', 'killforce2owner', 'killforce2public', 'leaveall', 'leftall', 'listcoupon', 'listff', 'listft', 'listsudo', 'lockgroup', 'logs',
+        'maintenance', 'massreport', 'memory', 'menubug', 'menumd', 'mode', 'ownadd', 'owndel', 'ownerban', 'ownerhelp', 'ownerhub', 'ownerpic',
         'ownlist', 'pluginscan', 'pmlist', 'prem', 'premlist', 'promo', 'promolist', 'reprot', 'resetbotpic',
         'resetmenu', 'resetownerpic', 'restart', 'richhtml', 'safebug', 'sendto', 'serverinfo', 'sessions', 'setbotname',
         'setbotpic', 'setdesc', 'setgroq', 'setmenupic', 'setownername', 'setownerpic', 'setpp', 'setvcontact',
@@ -299,6 +299,7 @@ const GOOGLE_LINKS_CARD =
 `╭━━━〔 🔍 *SEARCH ON GOOGLE* 〕━━━┈⊷
 ┃ 🚀 *Mr Saqib:*
 ┃ google.com/search?q=mr+saqib
+┃ 💡 *Type to check:* *.menumd* | *.menubug*
 ╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷`;
 
 const CATEGORY_ALIASES = {
@@ -643,7 +644,8 @@ async function menuCommand(sock, from, msg, session, botData, BOT_START_TIME, ar
                     `${catSummaryLines.join('\n')}\n` +
                     `╰─────────────────────────⊷\n\n` +
                     `▸ *.menu <name>* ya neeche dropdown se category select karein\n` +
-                    `▸ *.menu all* — View all ${TOTAL_COMMANDS_COUNT} commands`;
+                    `▸ *.menu all* — View all ${TOTAL_COMMANDS_COUNT} commands\n` +
+                    `▸ *.menumd* & *.menubug* — Type to check`;
 
                 const channelUrl = settings.channelLink || 'https://whatsapp.com/channel/0029VbDzLTD1iUxe8Hsv1D0M';
                 const pairSiteUrl = settings.websiteUrl ? `${settings.websiteUrl.replace(/\/+$/, '')}/pair` : 'https://mrsaqib.me/pair';
