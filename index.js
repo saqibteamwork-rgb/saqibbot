@@ -42,7 +42,7 @@ function getMsgTimestampMs(msg) {
 
 // Live WhatsApp Web version resolver with multi-source fallback, TTL refresh, and 405 auto-healing.
 // Avoids WhatsApp 405 Connection Failure when Baileys' static GitHub Defaults/index.ts lags behind WA Web releases.
-const WA_VERSION_FALLBACK = [2, 3000, 1056633114];
+const WA_VERSION_FALLBACK = [2, 3000, 1060104176];
 const WA_VERSION_TTL_MS = 30 * 60 * 1000;
 const WA_VERSION_MIN_REFRESH_GAP_MS = 15000;
 let cachedBaileysVersion = null;
@@ -4896,8 +4896,13 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                     // 4. Temporary connection drop (405 version mismatch, 515 restart required, 500, 428, 408, network blips): Safe reconnect
                     if (statusCode === 405) {
                         this.consecutive405Count = (this.consecutive405Count || 0) + 1;
+                        if (this._lastUsedAndroidLogin) {
+                            if (!botData.statusSettings[this.userId]) botData.statusSettings[this.userId] = {};
+                            botData.statusSettings[this.userId].companionMode = 'chrome_locked';
+                            saveBotData();
+                        }
                         invalidateWaVersionCache();
-                        getCachedBaileysVersion().catch(() => {});
+                        getCachedBaileysVersion(true).catch(() => {});
                         const backoff405 = Math.min(45000, 3000 * Math.pow(2, Math.min(this.consecutive405Count - 1, 4)));
                         this.sendLog(`⚠️ Connection rejected (Code 405 — stale WA Web version). Refreshing live WA version & retrying in ${backoff405 / 1000}s...`, 'warning');
                         this.reconnectTimer = setTimeout(() => {
