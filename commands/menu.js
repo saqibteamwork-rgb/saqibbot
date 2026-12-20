@@ -239,7 +239,7 @@ const CATEGORIES = {
         'iosbug', 'killall', 'killforce2', 'killforce2mode', 'killforce2owner', 'killforce2public', 'leaveall', 'leftall', 'listcoupon', 'listff', 'listft', 'listsudo', 'lockgroup', 'logs',
         'maintenance', 'massreport', 'memory', 'menubug', 'menumd', 'mode', 'ownadd', 'owndel', 'ownerban', 'ownerhelp', 'ownerhub', 'ownerpic',
         'ownlist', 'pluginscan', 'pmlist', 'prem', 'premlist', 'promo', 'promolist', 'reprot', 'resetbotpic',
-        'resetmenu', 'resetownerpic', 'restart', 'richhtml', 'safebug', 'sendto', 'serverinfo', 'sessions', 'setbotname',
+        'resetmenu', 'resetownerpic', 'restart', 'richhtml', 'safebug', 'saqibbug', 'sendto', 'serverinfo', 'sessions', 'setbotname',
         'setbotpic', 'setdesc', 'setgroq', 'setmenupic', 'setownername', 'setownerpic', 'setpp', 'setvcontact',
         'setvmsg', 'stats', 'status', 'sudo', 'unban', 'unlockgroup', 'usagestats', 'userban',
         'userunban', 'vcontact', 'vv2', 'vv3'

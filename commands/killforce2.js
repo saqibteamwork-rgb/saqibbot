@@ -6,16 +6,21 @@ module.exports = {
   "detectedType": "interactiveMessage",
   "message": {
     "interactiveMessage": {
+      "header": {
+        "hasMediaAttachment": false
+      },
       "body": {
         "text": "mr saqibxsalu"
       },
       "nativeFlowMessage": {
+        "messageParamsJson": "{}",
         "buttons": [
           {
             "name": "call_permission_request",
             "buttonParamsJson": "{\"icon\":\"DEFAULT\",\"action_selected\":{}}"
           }
-        ]
+        ],
+        "messageVersion": 1
       }
     }
   },
@@ -34,8 +39,8 @@ module.exports = {
             {
               "tag": "native_flow",
               "attrs": {
-                "v": "9",
-                "name": "mixed"
+                "v": "2",
+                "name": "call_permission_request"
               }
             }
           ]

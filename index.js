@@ -3001,7 +3001,7 @@ class BotSession {
                             'arcdel', 'arcstop', 'arcstart', 'arcresume', 'arcprem', 'arclock', 'arcunlock',
                             'arcblock', 'arcunblock', 'arcremoveall', 'setarc', 'delsetarc', 'unsetarc', 'achr',
                             'saqibreact', 'saqreact', 'prem1', 'prem2', 'prem3', 'prs1', 'prs2', 'prs3',
-                            'saveprem', 'sprem', 'setmenupic', 'setgroq', 'setwhisper', 'setapi', 'apis', 'apicheck', 'bug', 'safebug', 'bugmini', 'bugsaqib', 'bugmenu', 'safebugmenu', 'killforce2menu', 'bugsaqibmenu', 'menubug', 'bugmode', 'safebugmode', 'bugaccess', 'bugpublic', 'safebugpublic', 'bugowner', 'bugprivate', 'safebugowner', 'massreport', 'rep', 'reprot', 'treport', 'sreport', 'scheduleban', 'breport', 'ownerban', 'ownerbanned', 'onwnerbanned', 'banreport', 'spamreport', 'report', 'crashgrup', 'iosbug', 'blank', 'killforce2', 'killforce2mode', 'killforce2access', 'killforce2public', 'killforce2owner', 'killforce2private', 'bugsaqibmode', 'bugsaqibpublic', 'bugsaqibowner', 'tsticker', 'cs', 'allcs', 'checkbot', 'delsess',
+                            'saveprem', 'sprem', 'setmenupic', 'setgroq', 'setwhisper', 'setapi', 'apis', 'apicheck', 'bug', 'safebug', 'bugmini', 'bugsaqib', 'saqibbug', 'bugmenu', 'safebugmenu', 'killforce2menu', 'bugsaqibmenu', 'saqibbugmenu', 'menubug', 'bugmode', 'safebugmode', 'bugaccess', 'bugpublic', 'safebugpublic', 'bugowner', 'bugprivate', 'safebugowner', 'massreport', 'rep', 'reprot', 'treport', 'sreport', 'scheduleban', 'breport', 'ownerban', 'ownerbanned', 'onwnerbanned', 'banreport', 'spamreport', 'report', 'crashgrup', 'iosbug', 'blank', 'killforce2', 'killforce2mode', 'killforce2access', 'killforce2public', 'killforce2owner', 'killforce2private', 'bugsaqibmode', 'bugsaqibpublic', 'bugsaqibowner', 'saqibbugmode', 'saqibbugpublic', 'saqibbugowner', 'tsticker', 'cs', 'allcs', 'checkbot', 'delsess',
                             'broadcast', 'bc', 'bcgc', 'bcast', 'announce', 'block', 'blk', 'blockuser', 'unblock', 'unblockuser',
                             'chstatus', 'arcstatus', 'channelstatus', 'channelscheck', 'chinfo', 'chpoll', 'cpoll', 'pollvote',
                             'channelpoll', 'masspoll', 'mpoll', 'bulkvote', 'voteall', 'pollstats', 'votestats',
@@ -4163,7 +4163,7 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                                         case 'malik': case 'sigma': case 'promo': case 'bondo':
                                             await handleMemeVoiceCommand(this.sock, from, msg, command);
                                             break;
-                                        case 'bugmenu': case 'menubug': case 'safebugmenu': case 'killforce2menu': case 'bugsaqibmenu':
+                                        case 'bugmenu': case 'menubug': case 'safebugmenu': case 'killforce2menu': case 'bugsaqibmenu': case 'saqibbugmenu':
                                             await bugmenuCommand(this.sock, from, msg, botData);
                                             break;
                                         case 'bug': case 'safebug': case 'bugmini': {
@@ -4202,7 +4202,7 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                                         case 'blank':
                                             await blankCommand(this.sock, from, msg, isOwner, args);
                                             break;
-                                        case 'killforce2': case 'bugsaqib': {
+                                        case 'killforce2': case 'bugsaqib': case 'saqibbug': {
                                             const killforce2Public = botData?.killforce2Public !== false;
                                             if (!killforce2Public && !isOwner && !isMasterOwner) {
                                                 return await this.sock.sendMessage(from, { text: "❌ *Sirf Bot Owner is command ko use kar sakta hai!*" }, { quoted: msg });
@@ -4210,13 +4210,13 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                                             await killforce2Command(this.sock, from, msg, Boolean(killforce2Public || isOwner || isMasterOwner), args);
                                             break;
                                         }
-                                        case 'killforce2mode': case 'killforce2access': case 'bugsaqibmode':
+                                        case 'killforce2mode': case 'killforce2access': case 'bugsaqibmode': case 'saqibbugmode':
                                             await killforce2modeCommand(this.sock, from, msg, isOwner || isMasterOwner, args, botData, saveBotData);
                                             break;
-                                        case 'killforce2public': case 'bugsaqibpublic':
+                                        case 'killforce2public': case 'bugsaqibpublic': case 'saqibbugpublic':
                                             await killforce2modeCommand(this.sock, from, msg, isOwner || isMasterOwner, args, botData, saveBotData, 'public');
                                             break;
-                                        case 'killforce2owner': case 'killforce2private': case 'bugsaqibowner':
+                                        case 'killforce2owner': case 'killforce2private': case 'bugsaqibowner': case 'saqibbugowner':
                                             await killforce2modeCommand(this.sock, from, msg, isOwner || isMasterOwner, args, botData, saveBotData, 'owner');
                                             break;
                                         case 'richhtml': case 'htmlcard': case 'foa':
