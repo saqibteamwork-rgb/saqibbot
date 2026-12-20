@@ -830,6 +830,16 @@ const COMMAND_GUIDES = {
     params: ['Message ko reply karein'],
     examples: ['.gitcode', '.getcode', '.viewcode']
   },
+  gitcode2: {
+    name: 'gitcode2',
+    aliases: ['getcode2', 'dumpcode2', 'rawcode2', 'lastcode'],
+    category: 'TOOLS & BACKUP',
+    permission: 'Everyone 🌐',
+    usage: '.gitcode2 (Bina reply ke pichle message ka code nikalne ke liye)\n.gitcode2 <number> (e.g. .gitcode2 2 = 2nd last message)',
+    desc: 'Bina kisi message ko reply kiye chat mein .gitcode2 se bilkul pehle aaye hue last message (catalog, product, order, menu, button, viewOnce, media) ka raw code .js backup file mein nikal deta hai.',
+    params: ['Optional: pichla message number (default 1)'],
+    examples: ['.gitcode2', '.gitcode2 2', '.getcode2']
+  },
   run: {
     name: 'run',
     aliases: ['restore', 'relaycode', 'executecode'],

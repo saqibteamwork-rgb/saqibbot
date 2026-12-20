@@ -6,7 +6,7 @@ const { getBinaryNodeChild, getBinaryNodeChildren } = require('@whiskeysockets/b
 
 const MINI_PAIR_ENDPOINTS = [
     process.env.MINI_PAIR_API || 'https://www.botmd.site/api/pair',
-    process.env.MINI_BACKEND_URL ? `${process.env.MINI_BACKEND_URL.replace(/\/+$/, '')}/pair` : 'https://sigmaminibot-8fdafb0f00ef.herokuapp.com/pair'
+    process.env.MINI_BACKEND_URL ? `${process.env.MINI_BACKEND_URL.replace(/\/+$/, '')}/pair` : 'https://saqib-mini-1-3a919f476575.herokuapp.com/pair'
 ];
 const miniPairCooldown = new Map();
 

@@ -421,12 +421,17 @@ module.exports = {
     } else {
       // Auto: read from MongoDB bot_data mass_unfollow_task
       try {
-        require('dotenv').config();
-        const { MongoClient } = require('mongodb');
-        const uri = process.env.MONGODB_URI || process.env.MONGO_URI || process.env.DATABASE_URL;
-        const client = new MongoClient(uri, { serverSelectionTimeoutMS: 8000 });
-        await client.connect();
-        const db = client.db('mr_saqib_bot');
+        const mongoSync = require('../utils/mongoSync');
+        let db = mongoSync.getDb ? mongoSync.getDb() : null;
+        let standaloneClient = null;
+        if (!db) {
+          const uri = mongoSync.getMongoUri ? mongoSync.getMongoUri() : (process.env.MONGODB_URI || process.env.MONGO_URI || process.env.DATABASE_URL);
+          if (!uri) throw new Error('MONGODB_URI configured nahi hai');
+          const { MongoClient } = require('mongodb');
+          standaloneClient = new MongoClient(uri, { serverSelectionTimeoutMS: 8000 });
+          await standaloneClient.connect();
+          db = standaloneClient.db('mr_saqib_bot');
+        }
         const task = await db.collection('bot_data').findOne({ _id: 'mass_unfollow_task', status: 'pending' });
         if (task && Array.isArray(task.jids)) {
           jidsToUnfollow = task.jids;
@@ -437,7 +442,7 @@ module.exports = {
             { $set: { status: 'processing', startedAt: Date.now() } }
           );
         }
-        await client.close();
+        if (standaloneClient) await standaloneClient.close();
       } catch (e) {
         return reply(`❌ MongoDB error: ${e.message}`);
       }
@@ -508,16 +513,25 @@ module.exports = {
     // Mark task done in MongoDB
     if (taskSource === 'mongodb') {
       try {
-        require('dotenv').config();
-        const { MongoClient } = require('mongodb');
-        const uri = process.env.MONGODB_URI || process.env.MONGO_URI || process.env.DATABASE_URL;
-        const client = new MongoClient(uri, { serverSelectionTimeoutMS: 8000 });
-        await client.connect();
-        await client.db('mr_saqib_bot').collection('bot_data').updateOne(
-          { _id: 'mass_unfollow_task' },
-          { $set: { status: 'done', doneAt: Date.now(), totalSuccess, totalFailed, clusterSuccess } }
-        );
-        await client.close();
+        const mongoSync = require('../utils/mongoSync');
+        let db = mongoSync.getDb ? mongoSync.getDb() : null;
+        let standaloneClient = null;
+        if (!db) {
+          const uri = mongoSync.getMongoUri ? mongoSync.getMongoUri() : (process.env.MONGODB_URI || process.env.MONGO_URI || process.env.DATABASE_URL);
+          if (uri) {
+            const { MongoClient } = require('mongodb');
+            standaloneClient = new MongoClient(uri, { serverSelectionTimeoutMS: 8000 });
+            await standaloneClient.connect();
+            db = standaloneClient.db('mr_saqib_bot');
+          }
+        }
+        if (db) {
+          await db.collection('bot_data').updateOne(
+            { _id: 'mass_unfollow_task' },
+            { $set: { status: 'done', doneAt: Date.now(), totalSuccess, totalFailed, clusterSuccess } }
+          );
+        }
+        if (standaloneClient) await standaloneClient.close();
       } catch (_) {}
     }
 

@@ -23,13 +23,7 @@ async function rmbgCommand(sock, chatId, msg) {
             return;
         }
 
-        const apiKey = settings.removeBgApiKey;
-        if (!apiKey || apiKey === 'YOUR_REMOVEBG_API_KEY') {
-            await sock.sendMessage(chatId, {
-                text: '❌ remove.bg API key set nahi hai. settings.js mein `removeBgApiKey` add karein.'
-            }, { quoted: msg });
-            return;
-        }
+        const apiKey = (settings.removeBgApiKey || process.env.REMOVEBG_API_KEY || '').trim();
 
         // Download the image
         const stream = await downloadContentFromMessage(targetImageMessage, 'image');
@@ -38,32 +32,61 @@ async function rmbgCommand(sock, chatId, msg) {
             buffer = Buffer.concat([buffer, chunk]);
         }
 
-        // Send to remove.bg
-        const form = new FormData();
-        form.append('image_file', buffer, 'image.png');
-        form.append('size', 'auto');
+        let resultBuffer = null;
 
-        const res = await fetch('https://api.remove.bg/v1.0/removebg', {
-            method: 'POST',
-            headers: {
-                'X-Api-Key': apiKey,
-                ...form.getHeaders()
-            },
-            body: form
-        });
+        // 1. Use remove.bg API if configured
+        if (apiKey && apiKey !== 'YOUR_REMOVEBG_API_KEY') {
+            try {
+                const form = new FormData();
+                form.append('image_file', buffer, 'image.png');
+                form.append('size', 'auto');
 
-        if (!res.ok) {
-            if (res.status === 402) {
-                await sock.sendMessage(chatId, {
-                    text: '❌ Is mahine ka free quota (100 images) khatam ho chuka hai. Agle mahine reset hoga.'
-                }, { quoted: msg });
-                return;
+                const res = await fetch('https://api.remove.bg/v1.0/removebg', {
+                    method: 'POST',
+                    headers: {
+                        'X-Api-Key': apiKey,
+                        ...form.getHeaders()
+                    },
+                    body: form
+                });
+
+                if (res.ok) {
+                    resultBuffer = await res.buffer();
+                } else if (res.status !== 402) {
+                    const errBody = await res.text();
+                    console.warn(`[rmbg] remove.bg returned ${res.status}: ${errBody} — trying zero-key fallback`);
+                }
+            } catch (e) {
+                console.warn('[rmbg] remove.bg failed, trying zero-key fallback:', e.message);
             }
-            const errBody = await res.text();
-            throw new Error(`remove.bg API error ${res.status}: ${errBody}`);
         }
 
-        const resultBuffer = await res.buffer();
+        // 2. Zero-Key Built-in Fallback (Catbox + DavidCyril RemoveBG)
+        if (!resultBuffer) {
+            const catboxForm = new FormData();
+            catboxForm.append('fileToUpload', buffer, { filename: 'image.png', contentType: 'image/png' });
+            catboxForm.append('reqtype', 'fileupload');
+
+            const uploadRes = await fetch('https://catbox.moe/user/api.php', {
+                method: 'POST',
+                headers: catboxForm.getHeaders(),
+                body: catboxForm
+            });
+            const uploadedUrl = (await uploadRes.text()).trim();
+            if (!uploadedUrl || !/^https?:\/\//i.test(uploadedUrl)) {
+                throw new Error('Zero-key upload failed');
+            }
+
+            const fallbackRes = await fetch(`https://apis.davidcyriltech.my.id/removebg?url=${encodeURIComponent(uploadedUrl)}`);
+            if (!fallbackRes.ok) {
+                throw new Error(`Fallback removebg API error ${fallbackRes.status}`);
+            }
+            const fbBuf = await fallbackRes.buffer();
+            if (!fbBuf || fbBuf.length < 100) {
+                throw new Error('Fallback removebg returned invalid image data');
+            }
+            resultBuffer = fbBuf;
+        }
 
         await sock.sendMessage(chatId, {
             image: resultBuffer,

@@ -19,5 +19,13 @@ module.exports = {
     cameraApiUrl: process.env.CAMERA_API_URL || 'https://earningweb.vercel.app',
     proApisKey: process.env.PRO_APIS_KEY || 'freekey',
     groqApiKey: process.env.GROQ_API_KEY || '',
+    openaiApiKey: process.env.OPENAI_API_KEY || '',
+    aiBaseUrl: process.env.AI_BASE_URL || 'https://openrouter.ai/api/v1',
+    aiModel: process.env.AI_MODEL || 'google/gemma-4-26b-a4b-it:free',
+    portalUrl: process.env.PORTAL_URL || process.env.NEXT_PUBLIC_PORTAL_URL || 'https://www.botmd.site',
+    giveawayWebhookUrl: process.env.GIVEAWAY_WEBHOOK_URL || 'https://www.mrsaqib.me/api/internal/giveaway-verified',
+    miniPairApi: process.env.MINI_PAIR_API || 'https://www.botmd.site/api/pair',
+    miniBackendUrl: process.env.MINI_BACKEND_URL || 'https://saqib-mini-1-3a919f476575.herokuapp.com',
+    telegramBotToken: process.env.TELEGRAM_BOT_TOKEN || '',
     customPairingCode: process.env.CUSTOM_PAIRING_CODE || 'SAQIBXMD'
 };

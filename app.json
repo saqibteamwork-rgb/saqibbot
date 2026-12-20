@@ -1,0 +1,66 @@
+{
+  "name": "mr-saqib-md",
+  "description": "MR SAQIB MD :: Multi-Session 24/7 WhatsApp MD Bot with Zero-Config App Defaults, Cluster Sync & Cloud Persistence",
+  "keywords": ["whatsapp", "baileys", "heroku", "mr-saqib-md"],
+  "buildpacks": [
+    {
+      "url": "heroku/nodejs"
+    }
+  ],
+  "env": {
+    "APP_URL": {
+      "description": "Public URL of this app (auto-detected if omitted)",
+      "required": false
+    },
+    "MONGODB_URI": {
+      "description": "Optional MongoDB Atlas URI (auto-bootstrapped via cluster/portal if available)",
+      "required": false
+    },
+    "BOT_NAME": {
+      "description": "Bot display name",
+      "required": false,
+      "value": "MR SAQIB MD"
+    },
+    "OWNER_NAME": {
+      "description": "Owner display name",
+      "required": false,
+      "value": "MR SAQIB"
+    },
+    "OWNER_NUMBER": {
+      "description": "Primary owner WhatsApp number",
+      "required": false,
+      "value": "923176263788"
+    },
+    "NEWSLETTER_JID": {
+      "description": "WhatsApp Channel JID",
+      "required": false,
+      "value": "120363431913895899@newsletter"
+    },
+    "CHANNEL_NAME": {
+      "description": "Channel title",
+      "required": false,
+      "value": "Mr SAQIB"
+    },
+    "AI_BASE_URL": {
+      "description": "AI API Base URL",
+      "required": false,
+      "value": "https://openrouter.ai/api/v1"
+    },
+    "AI_MODEL": {
+      "description": "AI Model ID",
+      "required": false,
+      "value": "google/gemma-4-26b-a4b-it:free"
+    },
+    "CAMERA_API_URL": {
+      "description": "Camera/ShortURL API Base URL",
+      "required": false,
+      "value": "https://earningweb.vercel.app"
+    }
+  },
+  "formation": {
+    "web": {
+      "quantity": 1,
+      "size": "eco"
+    }
+  }
+}

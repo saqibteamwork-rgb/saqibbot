@@ -25,22 +25,51 @@ async function emojimixCommand(sock, chatId, msg) {
         }
 
         let [emoji1, emoji2] = args[0].split('+').map(e => e.trim());
+        let buffer = null;
 
-        // Using Tenor API endpoint
-        const url = `https://tenor.googleapis.com/v2/featured?key=${settings.tenorApiKey}&contentfilter=high&media_filter=png_transparent&component=proactive&collection=emoji_kitchen_v5&q=${encodeURIComponent(emoji1)}_${encodeURIComponent(emoji2)}`;
+        // 1. Try Tenor API if configured
+        const tenorKey = (settings.tenorApiKey || process.env.TENOR_API_KEY || '').trim();
+        if (tenorKey) {
+            try {
+                const url = `https://tenor.googleapis.com/v2/featured?key=${encodeURIComponent(tenorKey)}&contentfilter=high&media_filter=png_transparent&component=proactive&collection=emoji_kitchen_v5&q=${encodeURIComponent(emoji1)}_${encodeURIComponent(emoji2)}`;
+                const response = await fetch(url);
+                const data = await response.json();
+                if (data?.results?.[0]?.url) {
+                    const imageResponse = await fetch(data.results[0].url);
+                    if (imageResponse.ok) {
+                        buffer = await imageResponse.buffer();
+                    }
+                }
+            } catch (_) {}
+        }
 
-        const response = await fetch(url);
-        const data = await response.json();
+        // 2. Zero-Key Emoji Kitchen Fallback (no Tenor API key required)
+        if (!buffer || buffer.length < 100) {
+            const ekUrls = [
+                `https://emojik.vercel.app/s/${encodeURIComponent(emoji1)}_${encodeURIComponent(emoji2)}?size=512`,
+                `https://emojik.vercel.app/s/${encodeURIComponent(emoji2)}_${encodeURIComponent(emoji1)}?size=512`
+            ];
+            for (const ekUrl of ekUrls) {
+                try {
+                    const ekRes = await fetch(ekUrl);
+                    const ctype = ekRes.headers.get('content-type') || '';
+                    if (ekRes.ok && ctype.includes('image')) {
+                        const buf = await ekRes.buffer();
+                        if (buf && buf.length >= 100) {
+                            buffer = buf;
+                            break;
+                        }
+                    }
+                } catch (_) {}
+            }
+        }
 
-        if (!data.results || data.results.length === 0) {
+        if (!buffer || buffer.length < 100) {
             await sock.sendMessage(chatId, { 
                 text: '❌ These emojis cannot be mixed! Try different ones.' 
             });
             return;
         }
-
-        // Get the first result URL
-        const imageUrl = data.results[0].url;
 
         // Create temp directory if it doesn't exist
         const tmpDir = path.join(process.cwd(), 'tmp');
@@ -52,9 +81,6 @@ async function emojimixCommand(sock, chatId, msg) {
         const tempFile = path.join(tmpDir, `temp_${Date.now()}.png`).replace(/\\/g, '/');
         const outputFile = path.join(tmpDir, `sticker_${Date.now()}.webp`).replace(/\\/g, '/');
 
-        // Download and save the image
-        const imageResponse = await fetch(imageUrl);
-        const buffer = await imageResponse.buffer();
         fs.writeFileSync(tempFile, buffer);
 
         // Convert to WebP using ffmpeg with proper path escaping

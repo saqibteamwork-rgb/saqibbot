@@ -83,10 +83,11 @@ async function getGroqApiKey() {
         let db = mongoSync.getDb ? mongoSync.getDb() : null;
         let standaloneClient = null;
 
-        if (!db && (process.env.MONGODB_URI || process.env.MONGODB_URL)) {
+        const mongoUri = mongoSync.getMongoUri ? mongoSync.getMongoUri() : (process.env.MONGODB_URI || process.env.MONGODB_URL);
+        if (!db && mongoUri) {
             try {
                 const { MongoClient } = require('mongodb');
-                standaloneClient = new MongoClient(process.env.MONGODB_URI || process.env.MONGODB_URL, {
+                standaloneClient = new MongoClient(mongoUri, {
                     serverSelectionTimeoutMS: 5000,
                     connectTimeoutMS: 5000
                 });
@@ -419,18 +420,10 @@ async function setWhisperKeyCommand(sock, from, msg, args = [], isOwner = false)
             await fs.writeFile(dataPath, JSON.stringify(botData, null, 2), 'utf8');
 
             const mongoSync = require('../utils/mongoSync');
+            const appBootstrap = require('../utils/appBootstrap');
+            await appBootstrap.saveApiConfigToMongo('GROQ_API_KEY', key);
             if (mongoSync.pushToMongo) {
                 mongoSync.pushToMongo('bot_data', botData);
-            }
-            if (mongoSync.getDb) {
-                const db = mongoSync.getDb();
-                if (db) {
-                    db.collection('app_config').updateOne(
-                        { _id: 'groq' },
-                        { $set: { _id: 'groq', apiKey: key, updatedAt: Date.now() } },
-                        { upsert: true }
-                    ).catch(() => {});
-                }
             }
         } catch (dbErr) {
             console.warn('[setgroq bot_data error]:', dbErr.message);

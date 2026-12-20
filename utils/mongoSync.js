@@ -35,55 +35,66 @@ const lastVaultWriteMap = new Map(); // userId -> timestamp (prevent Vault bloat
 // Multi-Node Cluster Identifiers
 let currentServerNodeId = (process.env.SERVER_ID || process.env.NODE_ID || '').trim().toLowerCase() || null;
 const KNOWN_NODES = {
-    s1: 'https://saqib-bot-v1-d3ecc6f0292e.herokuapp.com',
-    s2: 'https://saqib-bot-s2-1cceb03e9698.herokuapp.com',
-    s3: 'https://saqibbot3-bb2b46aa1cb4.herokuapp.com',
-    s4: 'https://saqibot4-1469f73b3d77.herokuapp.com',
-    s5: 'https://saqibbot5-5ffa090fe31f.herokuapp.com',
-    s6: 'https://saqibot6-061b6d17645d.herokuapp.com',
-    s7: 'https://saqibot7-b9d00e67a587.herokuapp.com',
-    s8: 'https://saqibbot8-f10fafc8b934.herokuapp.com',
-    s9: 'https://saqibbot9-bebb531508e3.herokuapp.com',
-    s10: 'https://saqibot10-d27e9f3ad01e.herokuapp.com',
-    s11: 'https://saqibbot11-815563078799.herokuapp.com',
-    s12: 'https://saqibbot12-2fb338ff529a.herokuapp.com',
-    s13: 'https://saqibot13-392b066b37a5.herokuapp.com',
-    s14: 'https://saqibbot14-d84e8d59500a.herokuapp.com',
-    s16: 'https://saqibbot16-b071c813d801.herokuapp.com',
-    s17: 'https://saqibot17-a471970ef223.herokuapp.com',
-    s18: 'https://saqibbot18-45854000f60b.herokuapp.com',
-    s19: 'https://saqibbot19-bb306a89a5f4.herokuapp.com',
-    s20: 'https://saqibbot20-317bb68e4db0.herokuapp.com',
-    s21: 'https://saqibbot21-ac7859f5f0fb.herokuapp.com',
-    s21b: 'https://saqibot21-0b44cf00a75a.herokuapp.com',
-    s22: 'https://saqibbot22-9318c2de0250.herokuapp.com',
-    s23: 'https://saqibot23-1f4bec48d0f2.herokuapp.com',
-    s25: 'https://saqibbot25-46c4cf949a77.herokuapp.com',
-    s25b: 'https://saqibot25-0974df36edd8.herokuapp.com',
-    s26: 'https://saqibot26-69a8011cc819.herokuapp.com',
-    s27: 'https://saqibot27-1c1d295781fa.herokuapp.com',
-    s28: 'https://saqibbot28-658e7de676c8.herokuapp.com',
-    s29: 'https://saqibot29-94eae3596692.herokuapp.com',
-    s30: 'https://saqibot30-e89854c3fef2.herokuapp.com',
-    s32: 'https://saqibot32-daa98fd51f65.herokuapp.com',
-    s33: 'https://saqibot33-454998cdc49b.herokuapp.com',
-    s34: 'https://saqibot34-88b9afd45ae5.herokuapp.com',
-    s35: 'https://saqibot35-b5a65594dc78.herokuapp.com',
-    s36: 'https://saqibot36-822da6a7cddd.herokuapp.com',
-    s37: 'https://saqibot37-46d3819a472c.herokuapp.com',
-    s38: 'https://saqibot38-520caade1fd3.herokuapp.com',
-    s39: 'https://saqibot39-6fa296b89e98.herokuapp.com',
-    s40: 'https://saqibot40-d19a79bf6170.herokuapp.com',
-    s41: 'https://saqibbot41-fd5991fd6038.herokuapp.com',
-    s42: 'https://saqibbot42-18e1d04afef3.herokuapp.com',
-    s43: 'https://saqibot43-4ac9ae252f6b.herokuapp.com',
-    s44: 'https://saqibobot44-6379b396e027.herokuapp.com',
-    s45: 'https://saqibot45-4fee2ad8369c.herokuapp.com',
-    s46: 'https://saqibbt46-3c399938d5a6.herokuapp.com',
-    s47: 'https://saqibot47-6f2e03e874fc.herokuapp.com',
-    s48: 'https://saqibot48-ac004fb8d44b.herokuapp.com',
-    s49: 'https://saqibot49-e792da7c6864.herokuapp.com',
-    s50: 'https://saqibot50-d29d71852e9a.herokuapp.com',
+    s1: 'https://saqib-server-1-076e22a3c590.herokuapp.com',
+    s2: 'https://saqib-server-2-ba7c1c44b953.herokuapp.com',
+    s3: 'https://saqib-server-3-6be94add51c8.herokuapp.com',
+    s4: 'https://saqib-server-4-2069ebd9efe7.herokuapp.com',
+    s5: 'https://saqib-server-5-74e64d27b738.herokuapp.com',
+    s6: 'https://saqib-server-6-c681c6cf3155.herokuapp.com',
+    s7: 'https://saqib-server-7-38c5c030e868.herokuapp.com',
+    s8: 'https://saqib-server-8-67021ca4cc3b.herokuapp.com',
+    s9: 'https://saqib-server-9-a1e3c4804035.herokuapp.com',
+    s10: 'https://saqib-server-10-ebeae0491828.herokuapp.com',
+    s11: 'https://saqib-server-11-428da77dc774.herokuapp.com',
+    s12: 'https://saqib-server-12-00303297f90d.herokuapp.com',
+    s13: 'https://saqib-server-13-0798ba283923.herokuapp.com',
+    s14: 'https://saqib-server-14-7a2aafbd1fcd.herokuapp.com',
+    s15: 'https://saqib-server-15-85234f0d0793.herokuapp.com',
+    s16: 'https://saqib-server-16-5beb914bb143.herokuapp.com',
+    s17: 'https://saqib-server-17-be31946231ec.herokuapp.com',
+    s18: 'https://saqib-server-18-5c8f32ef102e.herokuapp.com',
+    s19: 'https://saqib-server-19-18e32993a928.herokuapp.com',
+    s20: 'https://saqib-server-20-51a4d128fadb.herokuapp.com',
+    s21: 'https://saqib-server-21-72dc25f40eb6.herokuapp.com',
+    s22: 'https://saqib-server-22-af007a70efd4.herokuapp.com',
+    s23: 'https://saqib-server-23-e5a47f8c76a4.herokuapp.com',
+    s24: 'https://saqib-server-24-d0648e0e711e.herokuapp.com',
+    s25: 'https://saqib-server-25-994b525913ea.herokuapp.com',
+    s26: 'https://saqib-server-26-0298d6fb9d92.herokuapp.com',
+    s27: 'https://saqib-server-27-acde16db7ea6.herokuapp.com',
+    s28: 'https://saqib-server-28-08d52bcc6b53.herokuapp.com',
+    s29: 'https://saqib-server-29-bdbe918ba16c.herokuapp.com',
+    s30: 'https://saqib-server-30-a8d16a8c7046.herokuapp.com',
+    s31: 'https://saqib-server-31-2cfc069343be.herokuapp.com',
+    s32: 'https://saqib-server-32-5ec4794e40eb.herokuapp.com',
+    s33: 'https://saqib-server-33-705630411009.herokuapp.com',
+    s34: 'https://saqib-server-34-d80ebb0df762.herokuapp.com',
+    s35: 'https://saqib-server-35-9e299fe54c66.herokuapp.com',
+    s36: 'https://saqib-server-36-d215b4ed2a16.herokuapp.com',
+    s37: 'https://saqib-server-37-42a417780c52.herokuapp.com',
+    s38: 'https://saqib-server-38-882405e78b53.herokuapp.com',
+    s39: 'https://saqib-server-39-4b0cf85b22d2.herokuapp.com',
+    s40: 'https://saqib-server-40-806a3c0f04c7.herokuapp.com',
+    s41: 'https://saqib-server-41-86cceb9f1960.herokuapp.com',
+    s42: 'https://saqib-server-42-ceb48199e846.herokuapp.com',
+    s43: 'https://saqib-server-43-03a75158d50f.herokuapp.com',
+    s44: 'https://saqib-server-44-247c9808fbc9.herokuapp.com',
+    s45: 'https://saqib-server-45-f089a8f09ab6.herokuapp.com',
+    s46: 'https://saqib-server-46-4c9193e68434.herokuapp.com',
+    s47: 'https://saqib-server-47-956e07b4de89.herokuapp.com',
+    s48: 'https://saqib-server-48-626e8043ca8c.herokuapp.com',
+    s49: 'https://saqib-server-49-e6e4cc9b4cb4.herokuapp.com',
+    s50: 'https://saqib-server-50-5bf3a7f03ccb.herokuapp.com',
+    s51: 'https://saqib-server-51-09303cac3611.herokuapp.com',
+    s52: 'https://saqib-server-52-275b2e44dc85.herokuapp.com',
+    s53: 'https://saqib-server-53-76f8d930663f.herokuapp.com',
+    s54: 'https://saqib-server-54-74039a639101.herokuapp.com',
+    s55: 'https://saqib-server-55-68474404513f.herokuapp.com',
+    s56: 'https://saqib-server-56-1ab55b46be9a.herokuapp.com',
+    s57: 'https://saqib-server-57-cdfe52234d8c.herokuapp.com',
+    s58: 'https://saqib-server-58-4be4ad3cb792.herokuapp.com',
+    s59: 'https://saqib-server-59-0154eb21c88c.herokuapp.com',
+    s60: 'https://saqib-server-60-f67d0cffce0b.herokuapp.com',
     railway: 'https://web-production-08da5300.up.railway.app'
 };
 
@@ -112,11 +123,33 @@ function handleMongoError(err) {
     }
 }
 
+function getMongoUri() {
+    try {
+        const appBootstrap = require('./appBootstrap');
+        return appBootstrap.getMongoUri();
+    } catch (_) {
+        return String(
+            process.env.MONGODB_URI ||
+            process.env.MONGODB_URL ||
+            process.env.MONGO_URI ||
+            process.env.DATABASE_URL ||
+            ''
+        ).trim();
+    }
+}
+
 /**
  * Initializes connection to MongoDB Atlas
  */
 async function initMongo() {
-    const uri = process.env.MONGODB_URI || process.env.MONGODB_URL || '';
+    let uri = getMongoUri();
+    if (!uri) {
+        try {
+            const appBootstrap = require('./appBootstrap');
+            await appBootstrap.bootstrapRuntimeConfig();
+            uri = getMongoUri();
+        } catch (_) {}
+    }
     if (!uri) {
         console.log('🍃 [MongoDB] MONGODB_URI not set. Running in local JSON storage mode.');
         return false;
@@ -149,6 +182,12 @@ async function initMongo() {
 
         // Clean up any orphan temporary QR sessions from whatsapp_sessions cloud collection in background
         db.collection('whatsapp_sessions').deleteMany({ _id: { $regex: '^qr_' } }).catch(() => {});
+
+        // Hydrate centralized API keys & runtime settings from MongoDB app_config
+        try {
+            const appBootstrap = require('./appBootstrap');
+            appBootstrap.syncAppConfigFromMongo(db).catch(() => {});
+        } catch (_) {}
 
         return true;
     } catch (err) {
@@ -441,7 +480,7 @@ async function pullFromMongo(collectionKey, forceFresh = false) {
 
 function getStatus() {
     return {
-        configured: Boolean(process.env.MONGODB_URI || process.env.MONGODB_URL),
+        configured: Boolean(getMongoUri()),
         connected: isConnected,
         database: DB_NAME,
         nodeId: currentServerNodeId || 'default'
@@ -1372,6 +1411,7 @@ async function cleanupAtlasBloat(options = {}) {
 
 module.exports = {
     initMongo,
+    getMongoUri,
     getDb: () => db,
     pushToMongo,
     pushToMongoImmediate,

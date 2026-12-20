@@ -409,12 +409,12 @@
                   <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
                   <span class="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
                 </span>
-                <span class="text-xs font-black uppercase tracking-wider text-slate-200">49-Node Mega Cluster</span>
+                <span id="clusterHeaderTitle" class="text-xs font-black uppercase tracking-wider text-slate-200">49-Node Mega Cluster</span>
                 <span id="clusterStatusBadge" class="text-[9px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">49/49 Online</span>
               </div>
               <div id="routingModeBadge" class="text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 flex items-center gap-1.5 shadow-sm">
                 <i class="fa-solid fa-bolt text-[10px]"></i>
-                <span id="routingModeText">Smart Auto (49 Nodes Balanced)</span>
+                <span id="routingModeText">Smart Auto (61 Nodes Balanced)</span>
               </div>
             </div>
 
@@ -426,7 +426,7 @@
               class="w-full mb-2.5 p-2.5 sm:p-3 rounded-xl border-2 border-emerald-400 bg-gradient-to-r from-emerald-500/25 via-teal-500/20 to-sky-500/20 text-left transition relative cursor-pointer shadow-md group ring-2 ring-emerald-400/30"
             >
               <div class="flex items-center justify-between mb-1">
-                <span class="text-[11px] font-black uppercase tracking-wider text-emerald-300 flex items-center gap-1.5">
+                <span id="clusterCardTitle" class="text-[11px] font-black uppercase tracking-wider text-emerald-300 flex items-center gap-1.5">
                   <i class="fa-solid fa-shuffle text-xs"></i> Smart Auto Load-Balancer
                 </span>
                 <span class="flex items-center gap-2">
@@ -435,7 +435,7 @@
                 </span>
               </div>
               <div class="flex items-center justify-between text-xs text-slate-200">
-                <span class="font-bold text-white text-[11px] sm:text-xs">Dynamic Load-Balance &amp; Instant Failover (48 Heroku + 1 Railway)</span>
+                <span id="clusterCardSubtitle" class="font-bold text-white text-[11px] sm:text-xs">Dynamic Load-Balance &amp; Instant Failover (48 Heroku + 1 Railway)</span>
                 <span class="text-[10px] text-emerald-300 font-semibold hidden sm:inline">⚡ High Speed Routing</span>
               </div>
             </button>
@@ -450,613 +450,47 @@
             >
               <span class="flex items-center gap-2">
                 <i class="fa-solid fa-server text-sky-400 text-[11px]"></i>
-                <span id="toggleServersLabel">See Servers (49 Nodes)</span>
+                <span id="toggleServersLabel">See Servers (61 Nodes)</span>
               </span>
               <span class="flex items-center gap-2 text-[11px] text-emerald-300 font-semibold">
                 <i id="toggleServersIcon" class="fa-solid fa-chevron-down text-[10px]"></i>
               </span>
             </button>
 
-            <!-- 2. Individual 49 Nodes Grid (Collapsed by default) -->
+            <!-- 2. Individual 61 Nodes Grid (Collapsed by default) -->
             <div id="clusterNodesGrid" class="hidden mt-2.5">
               <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              <!-- S1: Heroku 1 -->
-              <button
-                type="button"
-                id="serverCard_s1"
-                onclick="setServerRouting('s1')"
-                class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"
-              >
-                <div class="flex items-center justify-between mb-0.5">
-                  <span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1">
-                    <i class="fa-brands fa-docker text-[10px]"></i> Node 1
-                  </span>
-                  <span id="s1Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
-                </div>
-                <div class="text-[11px] font-black text-white truncate flex items-center justify-between">
-                  <span>Heroku-1</span>
-                  <span id="s1Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span>
-                </div>
-                <div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between">
-                  <span id="s1Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span>
-                </div>
-              </button>
-
-              <!-- S2: Heroku 2 -->
-              <button
-                type="button"
-                id="serverCard_s2"
-                onclick="setServerRouting('s2')"
-                class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"
-              >
-                <div class="flex items-center justify-between mb-0.5">
-                  <span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1">
-                    <i class="fa-brands fa-docker text-[10px]"></i> Node 2
-                  </span>
-                  <span id="s2Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
-                </div>
-                <div class="text-[11px] font-black text-white truncate flex items-center justify-between">
-                  <span>Heroku-2</span>
-                  <span id="s2Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span>
-                </div>
-                <div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between">
-                  <span id="s2Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span>
-                </div>
-              </button>
-
-              <!-- S3: Heroku 3 -->
-              <button
-                type="button"
-                id="serverCard_s3"
-                onclick="setServerRouting('s3')"
-                class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"
-              >
-                <div class="flex items-center justify-between mb-0.5">
-                  <span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1">
-                    <i class="fa-brands fa-docker text-[10px]"></i> Node 3
-                  </span>
-                  <span id="s3Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
-                </div>
-                <div class="text-[11px] font-black text-white truncate flex items-center justify-between">
-                  <span>Heroku-3</span>
-                  <span id="s3Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span>
-                </div>
-                <div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between">
-                  <span id="s3Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span>
-                </div>
-              </button>
-
-              <!-- S4: Heroku 4 -->
-              <button
-                type="button"
-                id="serverCard_s4"
-                onclick="setServerRouting('s4')"
-                class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"
-              >
-                <div class="flex items-center justify-between mb-0.5">
-                  <span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1">
-                    <i class="fa-brands fa-docker text-[10px]"></i> Node 4
-                  </span>
-                  <span id="s4Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
-                </div>
-                <div class="text-[11px] font-black text-white truncate flex items-center justify-between">
-                  <span>Heroku-4</span>
-                  <span id="s4Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span>
-                </div>
-                <div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between">
-                  <span id="s4Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span>
-                </div>
-              </button>
-
-              <!-- S5: Heroku 5 -->
-              <button
-                type="button"
-                id="serverCard_s5"
-                onclick="setServerRouting('s5')"
-                class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"
-              >
-                <div class="flex items-center justify-between mb-0.5">
-                  <span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1">
-                    <i class="fa-brands fa-docker text-[10px]"></i> Node 5
-                  </span>
-                  <span id="s5Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
-                </div>
-                <div class="text-[11px] font-black text-white truncate flex items-center justify-between">
-                  <span>Heroku-5</span>
-                  <span id="s5Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span>
-                </div>
-                <div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between">
-                  <span id="s5Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span>
-                </div>
-              </button>
-
-              <!-- S6: Heroku 6 -->
-              <button
-                type="button"
-                id="serverCard_s6"
-                onclick="setServerRouting('s6')"
-                class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"
-              >
-                <div class="flex items-center justify-between mb-0.5">
-                  <span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1">
-                    <i class="fa-brands fa-docker text-[10px]"></i> Node 6
-                  </span>
-                  <span id="s6Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
-                </div>
-                <div class="text-[11px] font-black text-white truncate flex items-center justify-between">
-                  <span>Heroku-6</span>
-                  <span id="s6Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span>
-                </div>
-                <div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between">
-                  <span id="s6Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span>
-                </div>
-              </button>
-
-              <!-- S7: Heroku 7 -->
-              <button
-                type="button"
-                id="serverCard_s7"
-                onclick="setServerRouting('s7')"
-                class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"
-              >
-                <div class="flex items-center justify-between mb-0.5">
-                  <span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1">
-                    <i class="fa-brands fa-docker text-[10px]"></i> Node 7
-                  </span>
-                  <span id="s7Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
-                </div>
-                <div class="text-[11px] font-black text-white truncate flex items-center justify-between">
-                  <span>Heroku-7</span>
-                  <span id="s7Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span>
-                </div>
-                <div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between">
-                  <span id="s7Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span>
-                </div>
-              </button>
-
-              <!-- S8: Heroku 8 -->
-              <button
-                type="button"
-                id="serverCard_s8"
-                onclick="setServerRouting('s8')"
-                class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"
-              >
-                <div class="flex items-center justify-between mb-0.5">
-                  <span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1">
-                    <i class="fa-brands fa-docker text-[10px]"></i> Node 8
-                  </span>
-                  <span id="s8Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
-                </div>
-                <div class="text-[11px] font-black text-white truncate flex items-center justify-between">
-                  <span>Heroku-8</span>
-                  <span id="s8Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span>
-                </div>
-                <div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between">
-                  <span id="s8Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span>
-                </div>
-              </button>
-
-              <!-- S9: Heroku 9 -->
-              <button
-                type="button"
-                id="serverCard_s9"
-                onclick="setServerRouting('s9')"
-                class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"
-              >
-                <div class="flex items-center justify-between mb-0.5">
-                  <span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1">
-                    <i class="fa-brands fa-docker text-[10px]"></i> Node 9
-                  </span>
-                  <span id="s9Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
-                </div>
-                <div class="text-[11px] font-black text-white truncate flex items-center justify-between">
-                  <span>Heroku-9</span>
-                  <span id="s9Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span>
-                </div>
-                <div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between">
-                  <span id="s9Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span>
-                </div>
-              </button>
-
-              <!-- S10: Heroku 10 -->
-              <button
-                type="button"
-                id="serverCard_s10"
-                onclick="setServerRouting('s10')"
-                class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"
-              >
-                <div class="flex items-center justify-between mb-0.5">
-                  <span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1">
-                    <i class="fa-brands fa-docker text-[10px]"></i> Node 10
-                  </span>
-                  <span id="s10Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
-                </div>
-                <div class="text-[11px] font-black text-white truncate flex items-center justify-between">
-                  <span>Heroku-10</span>
-                  <span id="s10Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span>
-                </div>
-                <div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between">
-                  <span id="s10Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span>
-                </div>
-              </button>
-
-              <!-- S11: Heroku 11 -->
-              <button
-                type="button"
-                id="serverCard_s11"
-                onclick="setServerRouting('s11')"
-                class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"
-              >
-                <div class="flex items-center justify-between mb-0.5">
-                  <span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1">
-                    <i class="fa-brands fa-docker text-[10px]"></i> Node 11
-                  </span>
-                  <span id="s11Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
-                </div>
-                <div class="text-[11px] font-black text-white truncate flex items-center justify-between">
-                  <span>Heroku-11</span>
-                  <span id="s11Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span>
-                </div>
-                <div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between">
-                  <span id="s11Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span>
-                </div>
-              </button>
-
-              <!-- S12: Heroku 12 -->
-              <button
-                type="button"
-                id="serverCard_s12"
-                onclick="setServerRouting('s12')"
-                class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"
-              >
-                <div class="flex items-center justify-between mb-0.5">
-                  <span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1">
-                    <i class="fa-brands fa-docker text-[10px]"></i> Node 12
-                  </span>
-                  <span id="s12Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
-                </div>
-                <div class="text-[11px] font-black text-white truncate flex items-center justify-between">
-                  <span>Heroku-12</span>
-                  <span id="s12Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span>
-                </div>
-                <div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between">
-                  <span id="s12Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span>
-                </div>
-              </button>
-
-              <!-- S13: Heroku 13 -->
-              <button
-                type="button"
-                id="serverCard_s13"
-                onclick="setServerRouting('s13')"
-                class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"
-              >
-                <div class="flex items-center justify-between mb-0.5">
-                  <span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1">
-                    <i class="fa-brands fa-docker text-[10px]"></i> Node 13
-                  </span>
-                  <span id="s13Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
-                </div>
-                <div class="text-[11px] font-black text-white truncate flex items-center justify-between">
-                  <span>Heroku-13</span>
-                  <span id="s13Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span>
-                </div>
-                <div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between">
-                  <span id="s13Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span>
-                </div>
-              </button>
-
-              <!-- S14: Heroku 14 -->
-              <button
-                type="button"
-                id="serverCard_s14"
-                onclick="setServerRouting('s14')"
-                class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"
-              >
-                <div class="flex items-center justify-between mb-0.5">
-                  <span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1">
-                    <i class="fa-brands fa-docker text-[10px]"></i> Node 14
-                  </span>
-                  <span id="s14Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
-                </div>
-                <div class="text-[11px] font-black text-white truncate flex items-center justify-between">
-                  <span>Heroku-14</span>
-                  <span id="s14Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span>
-                </div>
-                <div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between">
-                  <span id="s14Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span>
-                </div>
-              </button>
-
-              <!-- S16: Heroku 16 -->
-              <button
-                type="button"
-                id="serverCard_s16"
-                onclick="setServerRouting('s16')"
-                class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"
-              >
-                <div class="flex items-center justify-between mb-0.5">
-                  <span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1">
-                    <i class="fa-brands fa-docker text-[10px]"></i> Node 16
-                  </span>
-                  <span id="s16Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
-                </div>
-                <div class="text-[11px] font-black text-white truncate flex items-center justify-between">
-                  <span>Heroku-16</span>
-                  <span id="s16Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span>
-                </div>
-                <div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between">
-                  <span id="s16Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span>
-                </div>
-              </button>
-
-              <!-- S17: Heroku 17 -->
-              <button
-                type="button"
-                id="serverCard_s17"
-                onclick="setServerRouting('s17')"
-                class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"
-              >
-                <div class="flex items-center justify-between mb-0.5">
-                  <span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1">
-                    <i class="fa-brands fa-docker text-[10px]"></i> Node 17
-                  </span>
-                  <span id="s17Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
-                </div>
-                <div class="text-[11px] font-black text-white truncate flex items-center justify-between">
-                  <span>Heroku-17</span>
-                  <span id="s17Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span>
-                </div>
-                <div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between">
-                  <span id="s17Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span>
-                </div>
-              </button>
-
-              <!-- S18: Heroku 18 -->
-              <button
-                type="button"
-                id="serverCard_s18"
-                onclick="setServerRouting('s18')"
-                class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"
-              >
-                <div class="flex items-center justify-between mb-0.5">
-                  <span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1">
-                    <i class="fa-brands fa-docker text-[10px]"></i> Node 18
-                  </span>
-                  <span id="s18Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
-                </div>
-                <div class="text-[11px] font-black text-white truncate flex items-center justify-between">
-                  <span>Heroku-18</span>
-                  <span id="s18Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span>
-                </div>
-                <div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between">
-                  <span id="s18Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span>
-                </div>
-              </button>
-
-              <!-- S19: Heroku 19 -->
-              <button
-                type="button"
-                id="serverCard_s19"
-                onclick="setServerRouting('s19')"
-                class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"
-              >
-                <div class="flex items-center justify-between mb-0.5">
-                  <span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1">
-                    <i class="fa-brands fa-docker text-[10px]"></i> Node 19
-                  </span>
-                  <span id="s19Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
-                </div>
-                <div class="text-[11px] font-black text-white truncate flex items-center justify-between">
-                  <span>Heroku-19</span>
-                  <span id="s19Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span>
-                </div>
-                <div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between">
-                  <span id="s19Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span>
-                </div>
-              </button>
-
-              <!-- S20: Heroku 20 -->
-              <button
-                type="button"
-                id="serverCard_s20"
-                onclick="setServerRouting('s20')"
-                class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"
-              >
-                <div class="flex items-center justify-between mb-0.5">
-                  <span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1">
-                    <i class="fa-brands fa-docker text-[10px]"></i> Node 20
-                  </span>
-                  <span id="s20Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
-                </div>
-                <div class="text-[11px] font-black text-white truncate flex items-center justify-between">
-                  <span>Heroku-20</span>
-                  <span id="s20Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span>
-                </div>
-                <div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between">
-                  <span id="s20Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span>
-                </div>
-              </button>
-
-              <!-- S21: Heroku 21 -->
-              <button
-                type="button"
-                id="serverCard_s21"
-                onclick="setServerRouting('s21')"
-                class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"
-              >
-                <div class="flex items-center justify-between mb-0.5">
-                  <span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1">
-                    <i class="fa-brands fa-docker text-[10px]"></i> Node 21
-                  </span>
-                  <span id="s21Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
-                </div>
-                <div class="text-[11px] font-black text-white truncate flex items-center justify-between">
-                  <span>Heroku-21</span>
-                  <span id="s21Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span>
-                </div>
-                <div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between">
-                  <span id="s21Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span>
-                </div>
-              </button>
-
-              <!-- S22: Heroku 22 -->
-              <button
-                type="button"
-                id="serverCard_s22"
-                onclick="setServerRouting('s22')"
-                class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"
-              >
-                <div class="flex items-center justify-between mb-0.5">
-                  <span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1">
-                    <i class="fa-brands fa-docker text-[10px]"></i> Node 22
-                  </span>
-                  <span id="s22Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
-                </div>
-                <div class="text-[11px] font-black text-white truncate flex items-center justify-between">
-                  <span>Heroku-22</span>
-                  <span id="s22Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span>
-                </div>
-                <div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between">
-                  <span id="s22Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span>
-                </div>
-              </button>
-
-              <!-- S23: Heroku 23 -->
-              <button
-                type="button"
-                id="serverCard_s23"
-                onclick="setServerRouting('s23')"
-                class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"
-              >
-                <div class="flex items-center justify-between mb-0.5">
-                  <span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1">
-                    <i class="fa-brands fa-docker text-[10px]"></i> Node 23
-                  </span>
-                  <span id="s23Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
-                </div>
-                <div class="text-[11px] font-black text-white truncate flex items-center justify-between">
-                  <span>Heroku-23</span>
-                  <span id="s23Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span>
-                </div>
-                <div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between">
-                  <span id="s23Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span>
-                </div>
-              </button>
-
-              <!-- S25: Heroku 25 -->
-              <button
-                type="button"
-                id="serverCard_s25"
-                onclick="setServerRouting('s25')"
-                class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"
-              >
-                <div class="flex items-center justify-between mb-0.5">
-                  <span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1">
-                    <i class="fa-brands fa-docker text-[10px]"></i> Node 25
-                  </span>
-                  <span id="s25Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
-                </div>
-                <div class="text-[11px] font-black text-white truncate flex items-center justify-between">
-                  <span>Heroku-25</span>
-                  <span id="s25Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span>
-                </div>
-                <div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between">
-                  <span id="s25Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span>
-                </div>
-              </button>
-
-              <!-- S25B: Heroku 25B -->
-              <button
-                type="button"
-                id="serverCard_s25b"
-                onclick="setServerRouting('s25b')"
-                class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"
-              >
-                <div class="flex items-center justify-between mb-0.5">
-                  <span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1">
-                    <i class="fa-brands fa-docker text-[10px]"></i> Node 25B
-                  </span>
-                  <span id="s25bDot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
-                </div>
-                <div class="text-[11px] font-black text-white truncate flex items-center justify-between">
-                  <span>Heroku-25B</span>
-                  <span id="s25bPing" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span>
-                </div>
-                <div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between">
-                  <span id="s25bCapacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span>
-                </div>
-              </button>
-
-              <!-- S26: Heroku 26 -->
-              <button
-                type="button"
-                id="serverCard_s26"
-                onclick="setServerRouting('s26')"
-                class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"
-              >
-                <div class="flex items-center justify-between mb-0.5">
-                  <span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1">
-                    <i class="fa-brands fa-docker text-[10px]"></i> Node 26
-                  </span>
-                  <span id="s26Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
-                </div>
-                <div class="text-[11px] font-black text-white truncate flex items-center justify-between">
-                  <span>Heroku-26</span>
-                  <span id="s26Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span>
-                </div>
-                <div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between">
-                  <span id="s26Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span>
-                </div>
-              </button>
-
-              <!-- S27: Heroku 27 -->
-              <button
-                type="button"
-                id="serverCard_s27"
-                onclick="setServerRouting('s27')"
-                class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"
-              >
-                <div class="flex items-center justify-between mb-0.5">
-                  <span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1">
-                    <i class="fa-brands fa-docker text-[10px]"></i> Node 27
-                  </span>
-                  <span id="s27Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
-                </div>
-                <div class="text-[11px] font-black text-white truncate flex items-center justify-between">
-                  <span>Heroku-27</span>
-                  <span id="s27Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span>
-                </div>
-                <div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between">
-                  <span id="s27Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span>
-                </div>
-              </button>
-
-              <!-- S28: Heroku 28 -->
-              <button
-                type="button"
-                id="serverCard_s28"
-                onclick="setServerRouting('s28')"
-                class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"
-              >
-                <div class="flex items-center justify-between mb-0.5">
-                  <span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1">
-                    <i class="fa-brands fa-docker text-[10px]"></i> Node 28
-                  </span>
-                  <span id="s28Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
-                </div>
-                <div class="text-[11px] font-black text-white truncate flex items-center justify-between">
-                  <span>Heroku-28</span>
-                  <span id="s28Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span>
-                </div>
-                <div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between">
-                  <span id="s28Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span>
-                </div>
-              </button>
-
-              <!-- S29..S50: Additional Heroku Cluster Nodes -->
+              <button type="button" id="serverCard_s1" onclick="setServerRouting('s1')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 1</span><span id="s1Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-1</span><span id="s1Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s1Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
+              <button type="button" id="serverCard_s2" onclick="setServerRouting('s2')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 2</span><span id="s2Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-2</span><span id="s2Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s2Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
+              <button type="button" id="serverCard_s3" onclick="setServerRouting('s3')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 3</span><span id="s3Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-3</span><span id="s3Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s3Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
+              <button type="button" id="serverCard_s4" onclick="setServerRouting('s4')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 4</span><span id="s4Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-4</span><span id="s4Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s4Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
+              <button type="button" id="serverCard_s5" onclick="setServerRouting('s5')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 5</span><span id="s5Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-5</span><span id="s5Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s5Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
+              <button type="button" id="serverCard_s6" onclick="setServerRouting('s6')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 6</span><span id="s6Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-6</span><span id="s6Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s6Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
+              <button type="button" id="serverCard_s7" onclick="setServerRouting('s7')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 7</span><span id="s7Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-7</span><span id="s7Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s7Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
+              <button type="button" id="serverCard_s8" onclick="setServerRouting('s8')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 8</span><span id="s8Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-8</span><span id="s8Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s8Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
+              <button type="button" id="serverCard_s9" onclick="setServerRouting('s9')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 9</span><span id="s9Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-9</span><span id="s9Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s9Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
+              <button type="button" id="serverCard_s10" onclick="setServerRouting('s10')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 10</span><span id="s10Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-10</span><span id="s10Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s10Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
+              <button type="button" id="serverCard_s11" onclick="setServerRouting('s11')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 11</span><span id="s11Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-11</span><span id="s11Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s11Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
+              <button type="button" id="serverCard_s12" onclick="setServerRouting('s12')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 12</span><span id="s12Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-12</span><span id="s12Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s12Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
+              <button type="button" id="serverCard_s13" onclick="setServerRouting('s13')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 13</span><span id="s13Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-13</span><span id="s13Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s13Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
+              <button type="button" id="serverCard_s14" onclick="setServerRouting('s14')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 14</span><span id="s14Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-14</span><span id="s14Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s14Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
+              <button type="button" id="serverCard_s15" onclick="setServerRouting('s15')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 15</span><span id="s15Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-15</span><span id="s15Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s15Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
+              <button type="button" id="serverCard_s16" onclick="setServerRouting('s16')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 16</span><span id="s16Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-16</span><span id="s16Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s16Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
+              <button type="button" id="serverCard_s17" onclick="setServerRouting('s17')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 17</span><span id="s17Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-17</span><span id="s17Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s17Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
+              <button type="button" id="serverCard_s18" onclick="setServerRouting('s18')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 18</span><span id="s18Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-18</span><span id="s18Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s18Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
+              <button type="button" id="serverCard_s19" onclick="setServerRouting('s19')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 19</span><span id="s19Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-19</span><span id="s19Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s19Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
+              <button type="button" id="serverCard_s20" onclick="setServerRouting('s20')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 20</span><span id="s20Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-20</span><span id="s20Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s20Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
+              <button type="button" id="serverCard_s21" onclick="setServerRouting('s21')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 21</span><span id="s21Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-21</span><span id="s21Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s21Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
+              <button type="button" id="serverCard_s22" onclick="setServerRouting('s22')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 22</span><span id="s22Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-22</span><span id="s22Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s22Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
+              <button type="button" id="serverCard_s23" onclick="setServerRouting('s23')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 23</span><span id="s23Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-23</span><span id="s23Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s23Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
+              <button type="button" id="serverCard_s24" onclick="setServerRouting('s24')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 24</span><span id="s24Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-24</span><span id="s24Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s24Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
+              <button type="button" id="serverCard_s25" onclick="setServerRouting('s25')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 25</span><span id="s25Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-25</span><span id="s25Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s25Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
+              <button type="button" id="serverCard_s26" onclick="setServerRouting('s26')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 26</span><span id="s26Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-26</span><span id="s26Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s26Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
+              <button type="button" id="serverCard_s27" onclick="setServerRouting('s27')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 27</span><span id="s27Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-27</span><span id="s27Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s27Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
+              <button type="button" id="serverCard_s28" onclick="setServerRouting('s28')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 28</span><span id="s28Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-28</span><span id="s28Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s28Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
               <button type="button" id="serverCard_s29" onclick="setServerRouting('s29')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 29</span><span id="s29Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-29</span><span id="s29Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s29Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
               <button type="button" id="serverCard_s30" onclick="setServerRouting('s30')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 30</span><span id="s30Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-30</span><span id="s30Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s30Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
+              <button type="button" id="serverCard_s31" onclick="setServerRouting('s31')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 31</span><span id="s31Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-31</span><span id="s31Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s31Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
               <button type="button" id="serverCard_s32" onclick="setServerRouting('s32')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 32</span><span id="s32Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-32</span><span id="s32Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s32Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
               <button type="button" id="serverCard_s33" onclick="setServerRouting('s33')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 33</span><span id="s33Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-33</span><span id="s33Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s33Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
               <button type="button" id="serverCard_s34" onclick="setServerRouting('s34')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 34</span><span id="s34Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-34</span><span id="s34Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s34Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
@@ -1076,6 +510,16 @@
               <button type="button" id="serverCard_s48" onclick="setServerRouting('s48')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 48</span><span id="s48Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-48</span><span id="s48Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s48Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
               <button type="button" id="serverCard_s49" onclick="setServerRouting('s49')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 49</span><span id="s49Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-49</span><span id="s49Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s49Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
               <button type="button" id="serverCard_s50" onclick="setServerRouting('s50')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 50</span><span id="s50Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-50</span><span id="s50Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s50Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
+              <button type="button" id="serverCard_s51" onclick="setServerRouting('s51')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 51</span><span id="s51Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-51</span><span id="s51Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s51Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
+              <button type="button" id="serverCard_s52" onclick="setServerRouting('s52')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 52</span><span id="s52Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-52</span><span id="s52Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s52Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
+              <button type="button" id="serverCard_s53" onclick="setServerRouting('s53')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 53</span><span id="s53Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-53</span><span id="s53Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s53Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
+              <button type="button" id="serverCard_s54" onclick="setServerRouting('s54')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 54</span><span id="s54Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-54</span><span id="s54Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s54Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
+              <button type="button" id="serverCard_s55" onclick="setServerRouting('s55')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 55</span><span id="s55Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-55</span><span id="s55Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s55Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
+              <button type="button" id="serverCard_s56" onclick="setServerRouting('s56')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 56</span><span id="s56Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-56</span><span id="s56Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s56Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
+              <button type="button" id="serverCard_s57" onclick="setServerRouting('s57')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 57</span><span id="s57Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-57</span><span id="s57Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s57Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
+              <button type="button" id="serverCard_s58" onclick="setServerRouting('s58')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 58</span><span id="s58Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-58</span><span id="s58Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s58Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
+              <button type="button" id="serverCard_s59" onclick="setServerRouting('s59')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 59</span><span id="s59Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-59</span><span id="s59Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s59Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
+              <button type="button" id="serverCard_s60" onclick="setServerRouting('s60')" class="server-pill-btn p-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700/60 text-left transition relative cursor-pointer group"><div class="flex items-center justify-between mb-0.5"><span class="text-[9px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1"><i class="fa-brands fa-docker text-[10px]"></i> Node 60</span><span id="s60Dot" class="w-2 h-2 rounded-full bg-emerald-400"></span></div><div class="text-[11px] font-black text-white truncate flex items-center justify-between"><span>Heroku-60</span><span id="s60Ping" class="text-[9px] font-mono text-slate-400 font-bold">--ms</span></div><div class="text-[9px] text-slate-300 font-semibold truncate mt-0.5 flex items-center justify-between"><span id="s60Capacity" class="text-emerald-400 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[8px]"></i> Online</span></div></button>
 
               <!-- S_Railway: Railway Hub Node -->
               <button
@@ -1640,317 +1084,77 @@
     // 11-NODE MULTI-SERVER CLUSTER ARCHITECTURE & ROUTING ENGINE
     // ═════════════════════════════════════════════════════════
     const CLUSTER = {
-      s1: {
-        id: 's1',
-        name: 'Node 1 (Heroku-1)',
-        short: 'Heroku-1',
-        url: 'https://saqib-bot-v1-d3ecc6f0292e.herokuapp.com',
-        type: 'Heroku',
-        online: true,
-        active: 0,
-        ping: null
-      },
-      s2: {
-        id: 's2',
-        name: 'Node 2 (Heroku-2)',
-        short: 'Heroku-2',
-        url: 'https://saqib-bot-s2-1cceb03e9698.herokuapp.com',
-        type: 'Heroku',
-        online: true,
-        active: 0,
-        ping: null
-      },
-      s3: {
-        id: 's3',
-        name: 'Node 3 (Heroku-3)',
-        short: 'Heroku-3',
-        url: 'https://saqibbot3-bb2b46aa1cb4.herokuapp.com',
-        type: 'Heroku',
-        online: true,
-        active: 0,
-        ping: null
-      },
-      s4: {
-        id: 's4',
-        name: 'Node 4 (Heroku-4)',
-        short: 'Heroku-4',
-        url: 'https://saqibot4-1469f73b3d77.herokuapp.com',
-        type: 'Heroku',
-        online: true,
-        active: 0,
-        ping: null
-      },
-      s5: {
-        id: 's5',
-        name: 'Node 5 (Heroku-5)',
-        short: 'Heroku-5',
-        url: 'https://saqibbot5-5ffa090fe31f.herokuapp.com',
-        type: 'Heroku',
-        online: true,
-        active: 0,
-        ping: null
-      },
-      s6: {
-        id: 's6',
-        name: 'Node 6 (Heroku-6)',
-        short: 'Heroku-6',
-        url: 'https://saqibot6-061b6d17645d.herokuapp.com',
-        type: 'Heroku',
-        online: true,
-        active: 0,
-        ping: null
-      },
-      s7: {
-        id: 's7',
-        name: 'Node 7 (Heroku-7)',
-        short: 'Heroku-7',
-        url: 'https://saqibot7-b9d00e67a587.herokuapp.com',
-        type: 'Heroku',
-        online: true,
-        active: 0,
-        ping: null
-      },
-      s8: {
-        id: 's8',
-        name: 'Node 8 (Heroku-8)',
-        short: 'Heroku-8',
-        url: 'https://saqibbot8-f10fafc8b934.herokuapp.com',
-        type: 'Heroku',
-        online: true,
-        active: 0,
-        ping: null
-      },
-      s9: {
-        id: 's9',
-        name: 'Node 9 (Heroku-9)',
-        short: 'Heroku-9',
-        url: 'https://saqibbot9-bebb531508e3.herokuapp.com',
-        type: 'Heroku',
-        online: true,
-        active: 0,
-        ping: null
-      },
-      s10: {
-        id: 's10',
-        name: 'Node 10 (Heroku-10)',
-        short: 'Heroku-10',
-        url: 'https://saqibot10-d27e9f3ad01e.herokuapp.com',
-        type: 'Heroku',
-        online: true,
-        active: 0,
-        ping: null
-      },
-      s11: {
-        id: 's11',
-        name: 'Node 11 (Heroku-11)',
-        short: 'Heroku-11',
-        url: 'https://saqibbot11-815563078799.herokuapp.com',
-        type: 'Heroku',
-        online: true,
-        active: 0,
-        ping: null
-      },
-      s12: {
-        id: 's12',
-        name: 'Node 12 (Heroku-12)',
-        short: 'Heroku-12',
-        url: 'https://saqibbot12-2fb338ff529a.herokuapp.com',
-        type: 'Heroku',
-        online: true,
-        active: 0,
-        ping: null
-      },
-      s13: {
-        id: 's13',
-        name: 'Node 13 (Heroku-13)',
-        short: 'Heroku-13',
-        url: 'https://saqibot13-392b066b37a5.herokuapp.com',
-        type: 'Heroku',
-        online: true,
-        active: 0,
-        ping: null
-      },
-      s14: {
-        id: 's14',
-        name: 'Node 14 (Heroku-14)',
-        short: 'Heroku-14',
-        url: 'https://saqibbot14-d84e8d59500a.herokuapp.com',
-        type: 'Heroku',
-        online: true,
-        active: 0,
-        ping: null
-      },
-      s16: {
-        id: 's16',
-        name: 'Node 16 (Heroku-16)',
-        short: 'Heroku-16',
-        url: 'https://saqibbot16-b071c813d801.herokuapp.com',
-        type: 'Heroku',
-        online: true,
-        active: 0,
-        ping: null
-      },
-      s17: {
-        id: 's17',
-        name: 'Node 17 (Heroku-17)',
-        short: 'Heroku-17',
-        url: 'https://saqibot17-a471970ef223.herokuapp.com',
-        type: 'Heroku',
-        online: true,
-        active: 0,
-        ping: null
-      },
-      s18: {
-        id: 's18',
-        name: 'Node 18 (Heroku-18)',
-        short: 'Heroku-18',
-        url: 'https://saqibbot18-45854000f60b.herokuapp.com',
-        type: 'Heroku',
-        online: true,
-        active: 0,
-        ping: null
-      },
-      s19: {
-        id: 's19',
-        name: 'Node 19 (Heroku-19)',
-        short: 'Heroku-19',
-        url: 'https://saqibbot19-bb306a89a5f4.herokuapp.com',
-        type: 'Heroku',
-        online: true,
-        active: 0,
-        ping: null
-      },
-      s20: {
-        id: 's20',
-        name: 'Node 20 (Heroku-20)',
-        short: 'Heroku-20',
-        url: 'https://saqibbot20-317bb68e4db0.herokuapp.com',
-        type: 'Heroku',
-        online: true,
-        active: 0,
-        ping: null
-      },
-      s21: {
-        id: 's21',
-        name: 'Node 21 (Heroku-21)',
-        short: 'Heroku-21',
-        url: 'https://saqibbot21-ac7859f5f0fb.herokuapp.com',
-        type: 'Heroku',
-        online: true,
-        active: 0,
-        ping: null
-      },
-      s22: {
-        id: 's22',
-        name: 'Node 22 (Heroku-22)',
-        short: 'Heroku-22',
-        url: 'https://saqibbot22-9318c2de0250.herokuapp.com',
-        type: 'Heroku',
-        online: true,
-        active: 0,
-        ping: null
-      },
-      s23: {
-        id: 's23',
-        name: 'Node 23 (Heroku-23)',
-        short: 'Heroku-23',
-        url: 'https://saqibot23-1f4bec48d0f2.herokuapp.com',
-        type: 'Heroku',
-        online: true,
-        active: 0,
-        ping: null
-      },
-      s25: {
-        id: 's25',
-        name: 'Node 25 (Heroku-25)',
-        short: 'Heroku-25',
-        url: 'https://saqibbot25-46c4cf949a77.herokuapp.com',
-        type: 'Heroku',
-        online: true,
-        active: 0,
-        ping: null
-      },
-      s25b: {
-        id: 's25b',
-        name: 'Node 25B (Heroku-25B)',
-        short: 'Heroku-25B',
-        url: 'https://saqibot25-0974df36edd8.herokuapp.com',
-        type: 'Heroku',
-        online: true,
-        active: 0,
-        ping: null
-      },
-      s26: {
-        id: 's26',
-        name: 'Node 26 (Heroku-26)',
-        short: 'Heroku-26',
-        url: 'https://saqibot26-69a8011cc819.herokuapp.com',
-        type: 'Heroku',
-        online: true,
-        active: 0,
-        ping: null
-      },
-      s27: {
-        id: 's27',
-        name: 'Node 27 (Heroku-27)',
-        short: 'Heroku-27',
-        url: 'https://saqibot27-1c1d295781fa.herokuapp.com',
-        type: 'Heroku',
-        online: true,
-        active: 0,
-        ping: null
-      },
-      s28: {
-        id: 's28',
-        name: 'Node 28 (Heroku-28)',
-        short: 'Heroku-28',
-        url: 'https://saqibbot28-658e7de676c8.herokuapp.com',
-        type: 'Heroku',
-        online: true,
-        active: 0,
-        ping: null
-      },
-      s29: { id: 's29', name: 'Node 29 (Heroku-29)', short: 'Heroku-29', url: 'https://saqibot29-94eae3596692.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
-      s30: { id: 's30', name: 'Node 30 (Heroku-30)', short: 'Heroku-30', url: 'https://saqibot30-e89854c3fef2.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
-      s32: { id: 's32', name: 'Node 32 (Heroku-32)', short: 'Heroku-32', url: 'https://saqibot32-daa98fd51f65.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
-      s33: { id: 's33', name: 'Node 33 (Heroku-33)', short: 'Heroku-33', url: 'https://saqibot33-454998cdc49b.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
-      s34: { id: 's34', name: 'Node 34 (Heroku-34)', short: 'Heroku-34', url: 'https://saqibot34-88b9afd45ae5.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
-      s35: { id: 's35', name: 'Node 35 (Heroku-35)', short: 'Heroku-35', url: 'https://saqibot35-b5a65594dc78.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
-      s36: { id: 's36', name: 'Node 36 (Heroku-36)', short: 'Heroku-36', url: 'https://saqibot36-822da6a7cddd.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
-      s37: { id: 's37', name: 'Node 37 (Heroku-37)', short: 'Heroku-37', url: 'https://saqibot37-46d3819a472c.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
-      s38: { id: 's38', name: 'Node 38 (Heroku-38)', short: 'Heroku-38', url: 'https://saqibot38-520caade1fd3.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
-      s39: { id: 's39', name: 'Node 39 (Heroku-39)', short: 'Heroku-39', url: 'https://saqibot39-6fa296b89e98.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
-      s40: { id: 's40', name: 'Node 40 (Heroku-40)', short: 'Heroku-40', url: 'https://saqibot40-d19a79bf6170.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
-      s41: { id: 's41', name: 'Node 41 (Heroku-41)', short: 'Heroku-41', url: 'https://saqibbot41-fd5991fd6038.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
-      s42: { id: 's42', name: 'Node 42 (Heroku-42)', short: 'Heroku-42', url: 'https://saqibbot42-18e1d04afef3.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
-      s43: { id: 's43', name: 'Node 43 (Heroku-43)', short: 'Heroku-43', url: 'https://saqibot43-4ac9ae252f6b.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
-      s44: { id: 's44', name: 'Node 44 (Heroku-44)', short: 'Heroku-44', url: 'https://saqibobot44-6379b396e027.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
-      s45: { id: 's45', name: 'Node 45 (Heroku-45)', short: 'Heroku-45', url: 'https://saqibot45-4fee2ad8369c.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
-      s46: { id: 's46', name: 'Node 46 (Heroku-46)', short: 'Heroku-46', url: 'https://saqibbt46-3c399938d5a6.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
-      s47: { id: 's47', name: 'Node 47 (Heroku-47)', short: 'Heroku-47', url: 'https://saqibot47-6f2e03e874fc.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
-      s48: { id: 's48', name: 'Node 48 (Heroku-48)', short: 'Heroku-48', url: 'https://saqibot48-ac004fb8d44b.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
-      s49: { id: 's49', name: 'Node 49 (Heroku-49)', short: 'Heroku-49', url: 'https://saqibot49-e792da7c6864.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
-      s50: { id: 's50', name: 'Node 50 (Heroku-50)', short: 'Heroku-50', url: 'https://saqibot50-d29d71852e9a.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
-      railway: {
-        id: 'railway',
-        name: 'Railway (Hub)',
-        short: 'Railway',
-        url: 'https://web-production-08da5300.up.railway.app',
-        type: 'Railway',
-        online: true,
-        active: 0,
-        ping: null
-      }
+      s1: { id: 's1', name: 'Node 1 (Heroku-1)', short: 'Heroku-1', url: 'https://saqib-server-1-076e22a3c590.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s2: { id: 's2', name: 'Node 2 (Heroku-2)', short: 'Heroku-2', url: 'https://saqib-server-2-ba7c1c44b953.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s3: { id: 's3', name: 'Node 3 (Heroku-3)', short: 'Heroku-3', url: 'https://saqib-server-3-6be94add51c8.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s4: { id: 's4', name: 'Node 4 (Heroku-4)', short: 'Heroku-4', url: 'https://saqib-server-4-2069ebd9efe7.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s5: { id: 's5', name: 'Node 5 (Heroku-5)', short: 'Heroku-5', url: 'https://saqib-server-5-74e64d27b738.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s6: { id: 's6', name: 'Node 6 (Heroku-6)', short: 'Heroku-6', url: 'https://saqib-server-6-c681c6cf3155.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s7: { id: 's7', name: 'Node 7 (Heroku-7)', short: 'Heroku-7', url: 'https://saqib-server-7-38c5c030e868.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s8: { id: 's8', name: 'Node 8 (Heroku-8)', short: 'Heroku-8', url: 'https://saqib-server-8-67021ca4cc3b.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s9: { id: 's9', name: 'Node 9 (Heroku-9)', short: 'Heroku-9', url: 'https://saqib-server-9-a1e3c4804035.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s10: { id: 's10', name: 'Node 10 (Heroku-10)', short: 'Heroku-10', url: 'https://saqib-server-10-ebeae0491828.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s11: { id: 's11', name: 'Node 11 (Heroku-11)', short: 'Heroku-11', url: 'https://saqib-server-11-428da77dc774.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s12: { id: 's12', name: 'Node 12 (Heroku-12)', short: 'Heroku-12', url: 'https://saqib-server-12-00303297f90d.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s13: { id: 's13', name: 'Node 13 (Heroku-13)', short: 'Heroku-13', url: 'https://saqib-server-13-0798ba283923.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s14: { id: 's14', name: 'Node 14 (Heroku-14)', short: 'Heroku-14', url: 'https://saqib-server-14-7a2aafbd1fcd.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s15: { id: 's15', name: 'Node 15 (Heroku-15)', short: 'Heroku-15', url: 'https://saqib-server-15-85234f0d0793.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s16: { id: 's16', name: 'Node 16 (Heroku-16)', short: 'Heroku-16', url: 'https://saqib-server-16-5beb914bb143.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s17: { id: 's17', name: 'Node 17 (Heroku-17)', short: 'Heroku-17', url: 'https://saqib-server-17-be31946231ec.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s18: { id: 's18', name: 'Node 18 (Heroku-18)', short: 'Heroku-18', url: 'https://saqib-server-18-5c8f32ef102e.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s19: { id: 's19', name: 'Node 19 (Heroku-19)', short: 'Heroku-19', url: 'https://saqib-server-19-18e32993a928.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s20: { id: 's20', name: 'Node 20 (Heroku-20)', short: 'Heroku-20', url: 'https://saqib-server-20-51a4d128fadb.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s21: { id: 's21', name: 'Node 21 (Heroku-21)', short: 'Heroku-21', url: 'https://saqib-server-21-72dc25f40eb6.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s22: { id: 's22', name: 'Node 22 (Heroku-22)', short: 'Heroku-22', url: 'https://saqib-server-22-af007a70efd4.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s23: { id: 's23', name: 'Node 23 (Heroku-23)', short: 'Heroku-23', url: 'https://saqib-server-23-e5a47f8c76a4.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s24: { id: 's24', name: 'Node 24 (Heroku-24)', short: 'Heroku-24', url: 'https://saqib-server-24-d0648e0e711e.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s25: { id: 's25', name: 'Node 25 (Heroku-25)', short: 'Heroku-25', url: 'https://saqib-server-25-994b525913ea.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s26: { id: 's26', name: 'Node 26 (Heroku-26)', short: 'Heroku-26', url: 'https://saqib-server-26-0298d6fb9d92.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s27: { id: 's27', name: 'Node 27 (Heroku-27)', short: 'Heroku-27', url: 'https://saqib-server-27-acde16db7ea6.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s28: { id: 's28', name: 'Node 28 (Heroku-28)', short: 'Heroku-28', url: 'https://saqib-server-28-08d52bcc6b53.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s29: { id: 's29', name: 'Node 29 (Heroku-29)', short: 'Heroku-29', url: 'https://saqib-server-29-bdbe918ba16c.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s30: { id: 's30', name: 'Node 30 (Heroku-30)', short: 'Heroku-30', url: 'https://saqib-server-30-a8d16a8c7046.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s31: { id: 's31', name: 'Node 31 (Heroku-31)', short: 'Heroku-31', url: 'https://saqib-server-31-2cfc069343be.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s32: { id: 's32', name: 'Node 32 (Heroku-32)', short: 'Heroku-32', url: 'https://saqib-server-32-5ec4794e40eb.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s33: { id: 's33', name: 'Node 33 (Heroku-33)', short: 'Heroku-33', url: 'https://saqib-server-33-705630411009.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s34: { id: 's34', name: 'Node 34 (Heroku-34)', short: 'Heroku-34', url: 'https://saqib-server-34-d80ebb0df762.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s35: { id: 's35', name: 'Node 35 (Heroku-35)', short: 'Heroku-35', url: 'https://saqib-server-35-9e299fe54c66.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s36: { id: 's36', name: 'Node 36 (Heroku-36)', short: 'Heroku-36', url: 'https://saqib-server-36-d215b4ed2a16.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s37: { id: 's37', name: 'Node 37 (Heroku-37)', short: 'Heroku-37', url: 'https://saqib-server-37-42a417780c52.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s38: { id: 's38', name: 'Node 38 (Heroku-38)', short: 'Heroku-38', url: 'https://saqib-server-38-882405e78b53.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s39: { id: 's39', name: 'Node 39 (Heroku-39)', short: 'Heroku-39', url: 'https://saqib-server-39-4b0cf85b22d2.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s40: { id: 's40', name: 'Node 40 (Heroku-40)', short: 'Heroku-40', url: 'https://saqib-server-40-806a3c0f04c7.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s41: { id: 's41', name: 'Node 41 (Heroku-41)', short: 'Heroku-41', url: 'https://saqib-server-41-86cceb9f1960.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s42: { id: 's42', name: 'Node 42 (Heroku-42)', short: 'Heroku-42', url: 'https://saqib-server-42-ceb48199e846.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s43: { id: 's43', name: 'Node 43 (Heroku-43)', short: 'Heroku-43', url: 'https://saqib-server-43-03a75158d50f.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s44: { id: 's44', name: 'Node 44 (Heroku-44)', short: 'Heroku-44', url: 'https://saqib-server-44-247c9808fbc9.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s45: { id: 's45', name: 'Node 45 (Heroku-45)', short: 'Heroku-45', url: 'https://saqib-server-45-f089a8f09ab6.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s46: { id: 's46', name: 'Node 46 (Heroku-46)', short: 'Heroku-46', url: 'https://saqib-server-46-4c9193e68434.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s47: { id: 's47', name: 'Node 47 (Heroku-47)', short: 'Heroku-47', url: 'https://saqib-server-47-956e07b4de89.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s48: { id: 's48', name: 'Node 48 (Heroku-48)', short: 'Heroku-48', url: 'https://saqib-server-48-626e8043ca8c.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s49: { id: 's49', name: 'Node 49 (Heroku-49)', short: 'Heroku-49', url: 'https://saqib-server-49-e6e4cc9b4cb4.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s50: { id: 's50', name: 'Node 50 (Heroku-50)', short: 'Heroku-50', url: 'https://saqib-server-50-5bf3a7f03ccb.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s51: { id: 's51', name: 'Node 51 (Heroku-51)', short: 'Heroku-51', url: 'https://saqib-server-51-09303cac3611.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s52: { id: 's52', name: 'Node 52 (Heroku-52)', short: 'Heroku-52', url: 'https://saqib-server-52-275b2e44dc85.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s53: { id: 's53', name: 'Node 53 (Heroku-53)', short: 'Heroku-53', url: 'https://saqib-server-53-76f8d930663f.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s54: { id: 's54', name: 'Node 54 (Heroku-54)', short: 'Heroku-54', url: 'https://saqib-server-54-74039a639101.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s55: { id: 's55', name: 'Node 55 (Heroku-55)', short: 'Heroku-55', url: 'https://saqib-server-55-68474404513f.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s56: { id: 's56', name: 'Node 56 (Heroku-56)', short: 'Heroku-56', url: 'https://saqib-server-56-1ab55b46be9a.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s57: { id: 's57', name: 'Node 57 (Heroku-57)', short: 'Heroku-57', url: 'https://saqib-server-57-cdfe52234d8c.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s58: { id: 's58', name: 'Node 58 (Heroku-58)', short: 'Heroku-58', url: 'https://saqib-server-58-4be4ad3cb792.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s59: { id: 's59', name: 'Node 59 (Heroku-59)', short: 'Heroku-59', url: 'https://saqib-server-59-0154eb21c88c.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      s60: { id: 's60', name: 'Node 60 (Heroku-60)', short: 'Heroku-60', url: 'https://saqib-server-60-f67d0cffce0b.herokuapp.com', type: 'Heroku', online: true, active: 0, ping: null },
+      railway: { id: 'railway', name: 'Railway (Hub)', short: 'Railway', url: 'https://web-production-08da5300.up.railway.app', type: 'Railway', online: true, active: 0, ping: null }
     };
 
-    let selectedServerMode = 'auto'; // 'auto' | 's1'..'s50' | 'railway'
+    let selectedServerMode = 'auto'; // 'auto' | 's1'..'s60' | 'railway'
     let autoCounter = 0;
 
     function setServerRouting(mode) {
       selectedServerMode = mode;
       updateServerButtonsUI();
       if (mode === 'auto') {
-        addLog('⚡ Smart Load-Balancer activated: Traffic distributed across all 49 Cloud Nodes (48 Heroku + 1 Railway)', 'info');
+        addLog('⚡ Smart Load-Balancer activated: Traffic distributed across all 61 Cloud Nodes (60 Heroku + 1 Railway)', 'info');
       } else if (CLUSTER[mode]) {
         addLog(`📍 Dedicated Routing: Locked to ${CLUSTER[mode].name}`, 'info');
       }
@@ -1977,7 +1181,7 @@
       if (selectedServerMode === 'auto') {
         if (btnAuto) btnAuto.className = 'w-full mb-2.5 p-2.5 sm:p-3 rounded-xl border-2 border-emerald-400 bg-gradient-to-r from-emerald-500/25 via-teal-500/20 to-sky-500/20 text-left transition relative cursor-pointer shadow-md group ring-2 ring-emerald-400/30';
         if (checkAuto) checkAuto.classList.remove('hidden');
-        if (modeText) modeText.textContent = 'Smart Auto (49 Nodes Balanced)';
+        if (modeText) modeText.textContent = 'Smart Auto (61 Nodes Balanced)';
       } else if (CLUSTER[selectedServerMode]) {
         const btn = document.getElementById('serverCard_' + selectedServerMode);
         const node = CLUSTER[selectedServerMode];
@@ -1998,11 +1202,25 @@
       if (!grid) return;
       const isHidden = grid.classList.toggle('hidden');
       if (btn) btn.setAttribute('aria-expanded', String(!isHidden));
-      if (label) label.textContent = isHidden ? 'See Servers (49 Nodes)' : 'Hide Servers';
+      if (label) label.textContent = isHidden ? 'See Servers (61 Nodes)' : 'Hide Servers';
       if (icon) icon.className = isHidden ? 'fa-solid fa-chevron-down text-[10px]' : 'fa-solid fa-chevron-up text-[10px]';
     }
 
+    const IS_LOCAL_HOST = ['localhost', '127.0.0.1', ''].includes(window.location.hostname);
+    const LOCAL_NODE = {
+      id: 'local',
+      name: 'Local Backend (' + window.location.host + ')',
+      short: 'Localhost',
+      url: window.location.origin,
+      type: 'Local',
+      online: true,
+      active: 0,
+      maxSessions: 999,
+      mem: 0
+    };
+
     function getTargetServerNode() {
+      if (IS_LOCAL_HOST) return LOCAL_NODE;
       if (selectedServerMode !== 'auto' && CLUSTER[selectedServerMode]) {
         const node = CLUSTER[selectedServerMode];
         if (node.online && (node.active || 0) < (node.maxSessions || 10) && (node.mem || 0) < 475) return node;
@@ -2031,6 +1249,7 @@
     }
 
     function getAlternativeServerNode(currentNode) {
+      if (IS_LOCAL_HOST) return LOCAL_NODE;
       const candidates = Object.values(CLUSTER).filter(n => n.id !== currentNode.id && n.online);
       if (candidates.length > 0) {
         candidates.sort((a, b) => a.active - b.active);
@@ -2042,6 +1261,44 @@
     // Ping health & latency for all 11 cluster servers
     let isPingingCluster = false;
     async function pingClusterHealth() {
+      if (IS_LOCAL_HOST) {
+        const modeText = document.getElementById('routingModeText');
+        const statusBadge = document.getElementById('clusterStatusBadge');
+        const totalActiveEl = document.getElementById('clusterTotalActive');
+        const headerTitle = document.getElementById('clusterHeaderTitle');
+        const cardTitle = document.getElementById('clusterCardTitle');
+        const cardSubtitle = document.getElementById('clusterCardSubtitle');
+        const toggleBtn = document.getElementById('toggleServersBtn');
+        const nodesGrid = document.getElementById('clusterNodesGrid');
+
+        if (headerTitle) headerTitle.textContent = 'Local Host Server';
+        if (cardTitle) cardTitle.innerHTML = '<i class="fa-solid fa-laptop-code text-xs"></i> Localhost Backend Engine';
+        if (cardSubtitle) cardSubtitle.textContent = 'Direct Localhost Connection (' + window.location.origin + ')';
+        if (toggleBtn) toggleBtn.classList.add('hidden');
+        if (nodesGrid) nodesGrid.classList.add('hidden');
+        if (modeText) modeText.textContent = 'Local Backend (' + window.location.host + ')';
+
+        try {
+          const t0 = performance.now();
+          const res = await fetch(window.location.origin + '/health', { cache: 'no-store' });
+          const latency = Math.round(performance.now() - t0);
+          if (res.ok) {
+            const data = await res.json();
+            const activeCount = (typeof data.activeSessions === 'number') ? data.activeSessions : (data.pairedSessions || 0);
+            const pairedCount = (typeof data.pairedSessions === 'number') ? data.pairedSessions : activeCount;
+            LOCAL_NODE.online = true;
+            LOCAL_NODE.active = activeCount;
+            if (statusBadge) {
+              statusBadge.textContent = `1/1 Local Online (${latency}ms) • ${pairedCount} Paired`;
+              statusBadge.className = 'text-[9px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30';
+            }
+            if (totalActiveEl) totalActiveEl.textContent = `${pairedCount} Paired (${activeCount} Active)`;
+          }
+        } catch {
+          if (statusBadge) statusBadge.textContent = 'Local Offline';
+        }
+        return;
+      }
       if (isPingingCluster) return;
       isPingingCluster = true;
 
@@ -2119,11 +1376,11 @@
     setInterval(pingClusterHealth, 15000);
 
     const isExternalHost = window.location.hostname.includes('vercel.app') || window.location.hostname.includes('pages.dev') || window.location.protocol === 'file:';
-    let API_BASE = CLUSTER.s1.url;
+    let API_BASE = IS_LOCAL_HOST ? window.location.origin : CLUSTER.s1.url;
 
     let socket;
     try {
-      socket = io(CLUSTER.s1.url, { transports: ['websocket', 'polling'] });
+      socket = io(API_BASE, { transports: ['websocket', 'polling'] });
     } catch (e) {}
 
     function addLog(msg, type = 'info') {
@@ -2196,14 +1453,14 @@
         let usedNode = targetNode;
 
         try {
-          const res = await fetch(targetNode.url + '/api/pair?number=' + encodeURIComponent(number) + '&code=SAQIBXMD');
+          const res = await fetch(targetNode.url + '/api/pair?number=' + encodeURIComponent(number));
           data = await res.json();
         } catch (primaryErr) {
           const backupNode = getAlternativeServerNode(targetNode);
           addLog(`⚠️ ${targetNode.short} unresponsive, auto-routing to ${backupNode.name}...`, 'info');
           usedNode = backupNode;
           try {
-            const res = await fetch(backupNode.url + '/api/pair?number=' + encodeURIComponent(number) + '&code=SAQIBXMD');
+            const res = await fetch(backupNode.url + '/api/pair?number=' + encodeURIComponent(number));
             data = await res.json();
           } catch (secErr) {
             throw new Error(`Cluster error: ${primaryErr.message}`);

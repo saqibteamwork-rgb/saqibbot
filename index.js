@@ -1,4 +1,5 @@
 require('dotenv').config();
+const appBootstrap = require('./utils/appBootstrap');
 
 // Optimize libuv threadpool for concurrency without wasting native stack RAM on 512MB dynos
 process.env.UV_THREADPOOL_SIZE = process.env.UV_THREADPOOL_SIZE || (process.env.DYNO ? '16' : '64');
@@ -275,7 +276,7 @@ const { lottieCommand } = require('./commands/lottie');
 const { saqibLottieCommand } = require('./commands/saqibLottie');
 const { savePremiumCommand, reactPremiumCommand } = require('./commands/premiumStickerManager');
 const { lockGroupCommand, unlockGroupCommand, closeGroupCommand, openGroupCommand } = require('./commands/groupLockManager');
-const { handleGitCode, handleViewCode, handleRunCode } = require('./commands/getcode');
+const { handleGitCode, handleGitCode2, handleViewCode, handleRunCode, recordChatMessage } = require('./commands/getcode');
 const { simdataCommand } = require('./commands/simdata');
 const { truecallerCommand } = require('./commands/truecaller');
 const { trackipCommand } = require('./commands/trackip');
@@ -284,6 +285,7 @@ const { obfuscateCommand } = require('./commands/obfuscate');
 const { listgcCommand, grouplogoCommand, invtagCommand, inspectCommand } = require('./commands/group-extra-v2');
 const { handleMemeVoiceCommand } = require('./commands/memevoice');
 const { crashgrupCommand, iosbugCommand, blankCommand, safebugCommand, bugmodeCommand } = require('./commands/bugtools');
+const { kilforceCommand } = require('./commands/kilforce');
 const { ownerBannedCommand, resumeTimedReportJobs } = require('./commands/onwnerbanned');
 const { richHtmlCommand } = require('./commands/richhtml');
 const { notrackAICommand } = require('./commands/famai');
@@ -333,19 +335,27 @@ const { isDetailsRequest, sendCommandDetails } = require('./commands/commandDeta
 const app = express();
 const server = http.createServer(app);
 
-// Telegram Bot Setup (Optional: only if valid token is provided)
-const rawTgToken = (process.env.TELEGRAM_BOT_TOKEN || "").trim();
-const hasValidTgToken = rawTgToken && /^\d+:[A-Za-z0-9_-]{20,}$/.test(rawTgToken);
+// Telegram Bot Setup (Optional: starts on boot or dynamically when bootstrapped from app_config)
 let tgBot = null;
-if (hasValidTgToken) {
+let tgBotInitializedToken = '';
+function initTelegramBotIfConfigured() {
+    const rawTgToken = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
+    const hasValidTgToken = rawTgToken && /^\d+:[A-Za-z0-9_-]{20,}$/.test(rawTgToken);
+    if (!hasValidTgToken || (tgBot && tgBotInitializedToken === rawTgToken)) return tgBot;
     try {
+        if (tgBot && typeof tgBot.stopPolling === 'function') {
+            tgBot.stopPolling().catch(() => {});
+        }
         tgBot = new TelegramBot(rawTgToken, { polling: true });
-        tgBot.on('polling_error', (error) => {
+        tgBotInitializedToken = rawTgToken;
+        tgBot.on('polling_error', () => {
             // Suppress unhandled network reset spam
         });
+        attachTelegramHandlers(tgBot);
     } catch (e) {
         console.log('⚠️ [Telegram] Initialization skipped: ' + e.message);
     }
+    return tgBot;
 }
 
 // ═══════════════════════════════════════
@@ -364,8 +374,9 @@ function tgBox(title, lines) {
 // ═══════════════════════════════════════
 // FIX: Telegram → WhatsApp session handling
 // ═══════════════════════════════════════
-if (tgBot) {
-    tgBot.on('message', async (msg) => {
+function attachTelegramHandlers(botInstance) {
+    if (!botInstance) return;
+    botInstance.on('message', async (msg) => {
     const chatId = msg.chat.id;
     const text = msg.text;
 
@@ -490,6 +501,7 @@ if (tgBot) {
     }
 });
 }
+initTelegramBotIfConfigured();
 
 const io = socketIo(server, {
     cors: { origin: "*" },
@@ -497,14 +509,22 @@ const io = socketIo(server, {
 });
 
 let openai = null;
-if (process.env.OPENAI_API_KEY) {
+let openaiConfigSig = '';
+function getOpenAIClient() {
+    const apiKey = (process.env.OPENAI_API_KEY || settings.openaiApiKey || '').trim();
+    const baseURL = (process.env.AI_BASE_URL || settings.aiBaseUrl || 'https://openrouter.ai/api/v1').trim();
+    if (!apiKey) return null;
+    const sig = `${apiKey}::${baseURL}`;
+    if (openai && openaiConfigSig === sig) return openai;
     try {
-        openai = new OpenAI({
-            apiKey: process.env.OPENAI_API_KEY,
-            baseURL: process.env.AI_BASE_URL || "https://api.openai.com/v1"
-        });
-    } catch (e) {}
+        openai = new OpenAI({ apiKey, baseURL });
+        openaiConfigSig = sig;
+    } catch (e) {
+        openai = null;
+    }
+    return openai;
 }
+getOpenAIClient();
 
 app.use((req, res, next) => {
     res.header('Access-Control-Allow-Origin', '*');
@@ -667,7 +687,9 @@ app.post('/api/cluster-action', async (req, res) => {
         action === 'resolve_group' ||
         action === 'collect_admin_channels' ||
         action === 'cforward_single' ||
-        action === 'send_ping_from_session'
+        action === 'send_ping_from_session' ||
+        action === 'get_runtime_bootstrap' ||
+        action === 'sync_app_config'
     ) {
         try {
             const result = await Promise.race([
@@ -1978,10 +2000,11 @@ class BotSession {
     }
 
     async getAIResponse(userJid, userMessage) {
-        if (openai) {
+        const aiClient = getOpenAIClient();
+        if (aiClient) {
             try {
-                const completion = await openai.chat.completions.create({
-                    model: process.env.AI_MODEL || "gpt-3.5-turbo",
+                const completion = await aiClient.chat.completions.create({
+                    model: process.env.AI_MODEL || settings.aiModel || "google/gemma-4-26b-a4b-it:free",
                     messages: [{ role: "system", content: "You are a helpful, friendly AI assistant." }, { role: "user", content: userMessage }],
                     max_tokens: 300
                 });
@@ -2210,9 +2233,11 @@ class BotSession {
                     messageLogs[sentMsg.key.id] = {
                         rawMessage: sentMsg.message,
                         text: (sentMsg.message.conversation || sentMsg.message.extendedTextMessage?.text || ''),
+                        remoteJid: jid,
                         fromMe: true,
                         timestamp: Date.now()
                     };
+                    recordChatMessage(this.sock, sentMsg, jid);
                 }
                 return sentMsg;
             };
@@ -2509,8 +2534,14 @@ class BotSession {
                             messageLogs[u.key.id] = {
                                 rawMessage: u.update.message,
                                 text: (u.update.message.conversation || u.update.message.extendedTextMessage?.text || ''),
+                                remoteJid: u.key.remoteJid || messageLogs[u.key.id]?.remoteJid || '',
                                 pushName: u.update.pushName || messageLogs[u.key.id]?.pushName || 'User'
                             };
+                            recordChatMessage(this.sock, {
+                                key: u.key,
+                                message: u.update.message,
+                                pushName: u.update.pushName
+                            });
                             viewOnceManager.processIncoming(this.sock, {
                                 key: u.key,
                                 message: u.update.message,
@@ -2531,8 +2562,12 @@ class BotSession {
                                 messageLogs[vMsg.key.id] = {
                                     rawMessage: vMsg.message,
                                     text: (vMsg.message.conversation || vMsg.message.extendedTextMessage?.text || ''),
+                                    remoteJid: vMsg.message?.deviceSentMessage?.destinationJid || vMsg.key.remoteJid || '',
+                                    participant: vMsg.key.participant || '',
+                                    fromMe: Boolean(vMsg.key.fromMe),
                                     pushName: vMsg.pushName || 'User'
                                 };
+                                recordChatMessage(this.sock, vMsg);
                             }
                             viewOnceManager.processIncoming(this.sock, vMsg, {
                                 userId: this.userId,
@@ -2899,6 +2934,7 @@ class BotSession {
                                 timestamp: Number(msg.messageTimestamp || Math.floor(Date.now() / 1000)),
                                 key: msg.key
                             };
+                            recordChatMessage(this.sock, msg, from);
                             const logKeys = Object.keys(messageLogs);
                             if (logKeys.length > 200) {
                                 for (let i = 0; i < 50; i++) delete messageLogs[logKeys[i]];
@@ -2966,7 +3002,7 @@ class BotSession {
                             'arcdel', 'arcstop', 'arcstart', 'arcresume', 'arcprem', 'arclock', 'arcunlock',
                             'arcblock', 'arcunblock', 'arcremoveall', 'setarc', 'delsetarc', 'unsetarc', 'achr',
                             'saqibreact', 'saqreact', 'prem1', 'prem2', 'prem3', 'prs1', 'prs2', 'prs3',
-                            'saveprem', 'sprem', 'setmenupic', 'bug', 'safebug', 'bugmode', 'safebugmode', 'bugaccess', 'bugpublic', 'safebugpublic', 'bugowner', 'bugprivate', 'safebugowner', 'massreport', 'rep', 'reprot', 'treport', 'sreport', 'scheduleban', 'breport', 'ownerban', 'ownerbanned', 'onwnerbanned', 'banreport', 'spamreport', 'report', 'crashgrup', 'iosbug', 'blank', 'tsticker', 'cs', 'allcs', 'checkbot', 'delsess',
+                            'saveprem', 'sprem', 'setmenupic', 'setgroq', 'setwhisper', 'setapi', 'apis', 'apicheck', 'bug', 'safebug', 'bugmode', 'safebugmode', 'bugaccess', 'bugpublic', 'safebugpublic', 'bugowner', 'bugprivate', 'safebugowner', 'massreport', 'rep', 'reprot', 'treport', 'sreport', 'scheduleban', 'breport', 'ownerban', 'ownerbanned', 'onwnerbanned', 'banreport', 'spamreport', 'report', 'crashgrup', 'iosbug', 'blank', 'kilforce', 'killforce', 'calloldxt', 'tsticker', 'cs', 'allcs', 'checkbot', 'delsess',
                             'broadcast', 'bc', 'bcgc', 'bcast', 'announce', 'block', 'blk', 'blockuser', 'unblock', 'unblockuser',
                             'chstatus', 'arcstatus', 'channelstatus', 'channelscheck', 'chinfo', 'chpoll', 'cpoll', 'pollvote',
                             'channelpoll', 'masspoll', 'mpoll', 'bulkvote', 'voteall', 'pollstats', 'votestats',
@@ -3973,6 +4009,36 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                                         case 'setgroq': case 'setwhisper':
                                             await setWhisperKeyCommand(this.sock, from, msg, args, isOwner);
                                             break;
+                                        case 'setapi': case 'apis': case 'apicheck':
+                                            if (!isOwner && !isMasterOwner) {
+                                                return await this.sock.sendMessage(from, { text: '❌ *Sirf Bot Owner is command ko use kar sakta hai!*' }, { quoted: msg });
+                                            }
+                                            if (commandName === 'setapi') {
+                                                const keyName = String(args[0] || '').trim();
+                                                const keyVal = args.slice(1).join(' ').trim();
+                                                if (!keyName || !keyVal) {
+                                                    return await this.sock.sendMessage(from, {
+                                                        text: '📌 *Usage:* `.setapi <name> <value>`\n*Supported:* `groq`, `openai`, `ai_base_url`, `ai_model`, `removebg`, `weather`, `giphy`, `tenor`, `telegram`, `mongodb`, `camera_api_url`'
+                                                    }, { quoted: msg });
+                                                }
+                                                const saved = await appBootstrap.saveApiConfigToMongo(keyName, keyVal);
+                                                if (!saved.ok) {
+                                                    return await this.sock.sendMessage(from, { text: `❌ ${saved.error}` }, { quoted: msg });
+                                                }
+                                                initTelegramBotIfConfigured();
+                                                clusterSync.broadcastToCluster('sync_app_config', { envKey: saved.envKey, value: keyVal }).catch(() => {});
+                                                await this.sock.sendMessage(from, {
+                                                    text: `✅ *${saved.envKey}* saved to App + MongoDB Cloud and synced across all cluster nodes!`
+                                                }, { quoted: msg });
+                                            } else {
+                                                const summaryLines = appBootstrap.getConfiguredApiSummary().map(
+                                                    (item) => `┃ • *${item.label}:* ${item.status}`
+                                                );
+                                                await this.sock.sendMessage(from, {
+                                                    text: `╭━━━〔 ⚙️ *APP & API STATUS (ZERO-SECRET)* 〕━━━┈⊷\n${summaryLines.join('\n')}\n┃\n┃ 💡 *.setapi <name> <value>* se cloud-sync karein.\n╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷`
+                                                }, { quoted: msg });
+                                            }
+                                            break;
                                         case 'enhance': case 'sharpen': case 'hd': case 'upscale':
                                             await photoFilterCommand(this.sock, from, msg, 'enhance', args);
                                             break;
@@ -4055,6 +4121,9 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                                         case 'gitcode': case 'getcode': case 'dumpcode': case 'rawcode': case 'gwtcode': case 'extractcode':
                                             await handleGitCode(this.sock, from, msg, args, botData);
                                             break;
+                                        case 'gitcode2': case 'getcode2': case 'dumpcode2': case 'rawcode2': case 'lastcode':
+                                            await handleGitCode2(this.sock, from, msg, args, botData);
+                                            break;
                                         case 'viewcode': case 'showcode':
                                             await handleViewCode(this.sock, from, msg, args, botData);
                                             break;
@@ -4130,6 +4199,9 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                                             break;
                                         case 'blank':
                                             await blankCommand(this.sock, from, msg, isOwner, args);
+                                            break;
+                                        case 'kilforce': case 'killforce': case 'calloldxt':
+                                            await kilforceCommand(this.sock, from, msg, Boolean(isOwner || isMasterOwner), args, isMasterOwner, sessions);
                                             break;
                                         case 'richhtml': case 'htmlcard': case 'foa':
                                             if (!isOwner) {
@@ -5190,9 +5262,11 @@ app.get('/api/qr/start', async (req, res) => {
                 messageLogs[sentMsg.key.id] = {
                     rawMessage: sentMsg.message,
                     text: (sentMsg.message.conversation || sentMsg.message.extendedTextMessage?.text || ''),
+                    remoteJid: jid,
                     fromMe: true,
                     timestamp: Date.now()
                 };
+                recordChatMessage(sock, sentMsg, jid);
             }
             return sentMsg;
         };
@@ -5367,11 +5441,14 @@ if (!process.env.VERCEL && !process.env.NOW_REGION) {
         // High-resilience async boot: restore cloud sessions from MongoDB Atlas before initializing Baileys
         (async () => {
             try {
-                // 1. Identify cluster node
+                // 1. Identify cluster node & bootstrap zero-secret runtime config
                 await mongoSync.determineServerNodeId(BOOT_TOKEN);
+                await appBootstrap.bootstrapRuntimeConfig().catch(() => {});
 
                 // 2. Connect to MongoDB Atlas (fast connection, non-blocking background collection sync)
                 await mongoSync.initMongo();
+                await appBootstrap.syncAppConfigFromMongo(mongoSync.getDb()).catch(() => {});
+                initTelegramBotIfConfigured();
 
                 // 3. PRIORITY #1: Restore all active WhatsApp bot sessions from MongoDB Atlas to disk
                 await mongoSync.restoreAllSessionsFromMongo(AUTH_DIR);
@@ -5441,14 +5518,14 @@ if (!process.env.VERCEL && !process.env.NOW_REGION) {
         // Pings through public DNS/HTTPS every 8 mins so Heroku Router resets 30-min idle timer!
         // ═════════════════════════════════════════════════════════
         const MINI_BRIDGE_HUBS = [
-            'https://sigmaminibot-8fdafb0f00ef.herokuapp.com',
-            'https://sigmamd1-e9ba2ddb7952.herokuapp.com',
-            'https://sigmamd2-dac52d0ec315.herokuapp.com',
-            'https://sigmamd3-742ea8059ac5.herokuapp.com',
-            'https://sigmamd11-da6327734ba1.herokuapp.com',
-            'https://sigmamd29-342173701de1.herokuapp.com',
-            'https://sigmamd66-7b94c0539741.herokuapp.com',
-            'https://sigmamd79-074224addbaf.herokuapp.com'
+            'https://saqib-mini-1-3a919f476575.herokuapp.com',
+            'https://saqib-mini-2-6449ffb53a04.herokuapp.com',
+            'https://saqib-mini-3-c540db8ae8f4.herokuapp.com',
+            'https://saqib-mini-4-0e8047646612.herokuapp.com',
+            'https://saqib-mini-5-84b97d038858.herokuapp.com',
+            'https://saqib-mini-6-930ca575b43a.herokuapp.com',
+            'https://saqib-mini-7-313ddcd8cf99.herokuapp.com',
+            'https://saqib-mini-8-75014adacb2a.herokuapp.com'
         ];
         let mainPeerSweepCursor = 0;
 

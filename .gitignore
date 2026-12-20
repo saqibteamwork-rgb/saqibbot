@@ -50,6 +50,7 @@ data/autodl.json
 data/owners.json
 data/auto_follow.json
 data/user_channel_auto_react.json
+data/runtime_secrets.json
 data/*cache*.json
 data/messageLogs/
 data/bgmusic/

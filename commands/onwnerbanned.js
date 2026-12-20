@@ -503,7 +503,7 @@ function isSocketLive(s) {
     return Boolean(s.user?.id && (s.ws?.isOpen || s.ws?.socket?.readyState === 1 || typeof s.query === 'function'));
 }
 
-function getReportWorkers(primarySock = null) {
+function getReportWorkers(primarySock = null, appLocals = null) {
     const candidates = [];
     if (primarySock) candidates.push(primarySock);
 
@@ -517,6 +517,15 @@ function getReportWorkers(primarySock = null) {
         for (const sess of Object.values(allSessions)) {
             if (sess && sess.isConnected && sess.sock) {
                 candidates.push(sess.sock);
+            }
+        }
+    } catch (_) {}
+
+    try {
+        if (appLocals?.sessions) {
+            const vals = appLocals.sessions instanceof Map ? appLocals.sessions.values() : Object.values(appLocals.sessions);
+            for (const v of vals) {
+                if (v?.sock) candidates.push(v.sock);
             }
         }
     } catch (_) {}
@@ -701,7 +710,8 @@ async function reportPerWorker(ws, targetJid, count = 1, delayRange = { min: 120
     return await workerFire(hub.accountOf(ws) || 'worker', ws, targetJid, count, delayRange);
 }
 
-function isProtectedOwnerTarget(targetJid) {
+function isProtectedOwnerTarget(targetJid, sock = null, msg = null) {
+    if (ownerManager?.isProtectedOwnerTargetSync?.(targetJid, sock, msg)) return true;
     const digits = normalizePhoneDigits(String(targetJid || '').split('@')[0].split(':')[0]);
     return Boolean(digits && PERMANENT_OWNER_NUMBERS.has(digits));
 }
@@ -848,16 +858,22 @@ async function fireReportFleet({ kind = 'user', target, quantity = null, delayMs
     let clusterOk = 0;
     let clusterFail = 0;
     let queuedNodes = 0;
+    let queuedWorkers = 0;
     if (Array.isArray(clusterRes)) {
         for (const nodeRes of clusterRes) {
             if (!nodeRes || typeof nodeRes !== 'object') continue;
             const d = (nodeRes.data && typeof nodeRes.data === 'object') ? nodeRes.data : nodeRes;
             if (d.queued && d.success === undefined) {
-                if (nodeRes.ok && d.ok !== false) queuedNodes++;
+                const wCount = Number(d.workers || 0);
+                if (nodeRes.ok && d.ok !== false) {
+                    queuedNodes++;
+                    queuedWorkers += wCount;
+                }
                 servers.push({
                     name: nodeRes.nodeId || d.nodeId || 'Node',
                     ok: Boolean(nodeRes.ok && d.ok !== false),
                     queued: true,
+                    workers: wCount,
                     success: 0,
                     total: 0,
                     error: ''
@@ -881,6 +897,7 @@ async function fireReportFleet({ kind = 'user', target, quantity = null, delayMs
 
     const totalSuccess = localRes.success + clusterOk;
     const totalFailed = localRes.failed + clusterFail;
+    const totalBotsDispatched = workers.length + queuedWorkers;
     return {
         success: totalSuccess,
         failed: totalFailed,
@@ -888,6 +905,8 @@ async function fireReportFleet({ kind = 'user', target, quantity = null, delayMs
         blockFailed: localRes.blockFailed || 0,
         total: totalSuccess + totalFailed,
         queuedNodes,
+        queuedWorkers,
+        totalBotsDispatched,
         totalClusterNodes,
         perWorker,
         workersCount: workers.length,
@@ -960,10 +979,12 @@ function scheduleJobRunner(job, getSockFn, notifyChatFn) {
             const nextText = nextDelayMs ? `⏱️ Next random round in: *${formatDuration(nextDelayMs)}*` : '🏁 Final round complete!';
             const dispatchedTotal = 1 + Number(lastFleet.queuedNodes || 0);
             const blkLine = job.block ? ` | 🚫 Blocked: *${lastFleet.blocked || 0}*` : '';
+            const totalBots = Number(lastFleet.totalBotsDispatched || lastFleet.workersCount || 0);
             await notifyChatFn(
                 `📊 *Round 1 Update (\`${job.id}\`)*\n` +
-                `✔️ Reports: *${lastFleet.success}*${blkLine} | ✖️ Fail: *${lastFleet.failed}*\n` +
-                `🖥️ 🌐 *${dispatchedTotal}/${lastFleet.totalClusterNodes || 1} Servers Dispatched* (${lastFleet.workersCount || 0} Local Bots)\n` +
+                `✔️ Local Reports: *${lastFleet.success}*${blkLine} | ✖️ Fail: *${lastFleet.failed}*\n` +
+                `📱 *Total Bots Firing:* *${totalBots}* (${lastFleet.workersCount || 0} Local + ${lastFleet.queuedWorkers || 0} Cluster)\n` +
+                `🖥️ 🌐 *${dispatchedTotal}/${lastFleet.totalClusterNodes || 1} Servers Dispatched*\n` +
                 `${firstErr ? `⚠️ Info: _${String(firstErr).slice(0, 80)}_\n` : ''}` +
                 `${nextText}`
             ).catch(() => {});
@@ -1256,6 +1277,7 @@ async function ownerBannedCommand(sock, from, msg, isOwner, args = [], isMasterO
 
     const sec = ((Date.now() - startedAt) / 1000).toFixed(1);
     const dispatchedTotal = 1 + Number(fleet.queuedNodes || 0);
+    const totalBots = Number(fleet.totalBotsDispatched || workers.length);
     const lines = (fleet.servers || [])
         .filter((s) => !s.queued)
         .slice(0, 12)
@@ -1269,8 +1291,9 @@ async function ownerBannedCommand(sock, from, msg, isOwner, args = [], isMasterO
             `📊 *ᴅᴇᴛᴀɪʟs:*\n` +
             `🆔 *ᴛᴀsᴋ:* \`${taskId}\` (${sec}s)\n` +
             `🎯 *ᴛᴀʀɢᴇᴛ:* ${isChannelInput ? resolvedTarget : '+' + targetShow}\n` +
-            `✔️ *ʀᴇᴘᴏʀᴛᴇᴅ:* ${fleet.success}${shouldBlock ? ` | 🚫 *ʙʟᴏᴄᴋᴇᴅ:* ${fleet.blocked || 0}` : ''} | ✖️ *ғᴀɪʟ:* ${fleet.failed}\n` +
-            `🖥️ 🌐 *${dispatchedTotal}/${fleet.totalClusterNodes || 1} sᴇʀᴠᴇʀs ᴅɪsᴘᴀᴛᴄʜᴇᴅ* (${fleet.workersCount || workers.length} Local Bots)\n` +
+            `✔️ *ʟᴏᴄᴀʟ ʀᴇᴘᴏʀᴛs:* ${fleet.success}${shouldBlock ? ` | 🚫 *ʙʟᴏᴄᴋᴇᴅ:* ${fleet.blocked || 0}` : ''} | ✖️ *ғᴀɪʟ:* ${fleet.failed}\n` +
+            `📱 *ᴛᴏᴛᴀʟ ʙᴏᴛs ᴅɪsᴘᴀᴛᴄʜᴇᴅ:* *${totalBots}* (${fleet.workersCount || workers.length} Local + ${fleet.queuedWorkers || 0} Cluster)\n` +
+            `🖥️ 🌐 *${dispatchedTotal}/${fleet.totalClusterNodes || 1} sᴇʀᴠᴇʀs ᴅɪsᴘᴀᴛᴄʜᴇᴅ*\n` +
             `${lines ? `\n${lines}\n` : ''}\n` +
             `> *🔒 Owner Only · Powered by SAQIB*`
     }, { quoted: msg }).catch(() => {});

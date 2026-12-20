@@ -8,13 +8,29 @@
  * and exports it as a valid .js backup file.
  *
  * Commands:
- * - .gitcode / .getcode / .dumpcode / .rawcode / .gwtcode : Extract code to .js file
+ * - .gitcode / .getcode / .dumpcode / .rawcode / .gwtcode : Extract code to .js file (reply mode)
+ * - .gitcode2 / .getcode2 / .lastcode                     : Extract last chat message before command (no reply needed)
  * - .viewcode / .showcode                                : View extracted code as text
  * - .run / .restore / .relaycode                         : Restore/relay replied .js backup
  * ============================================================================
  */
 
-const { downloadContentFromMessage, downloadMediaMessage, generateWAMessageFromContent } = require('@whiskeysockets/baileys');
+const { downloadContentFromMessage, downloadMediaMessage, generateWAMessageFromContent, jidNormalizedUser } = require('@whiskeysockets/baileys');
+
+const CHAT_HISTORY_LIMIT = 25;
+const MAX_TRACKED_CHATS = 400;
+const chatHistoryStore = new Map();
+
+const IGNORED_META_KEYS = new Set([
+    'messageContextInfo',
+    'protocolMessage',
+    'senderKeyDistributionMessage',
+    'reactionMessage',
+    'encReactionMessage',
+    'pollUpdateMessage',
+    'keepInChatMessage',
+    'pinInChatMessage'
+]);
 
 const BINARY_FIELD_KEYS = new Set([
     'mediaKey',
@@ -63,8 +79,10 @@ function unwrapMessage(msgObj) {
     if (!msgObj || typeof msgObj !== 'object') return null;
     let curr = msgObj;
     let depth = 0;
-    while (curr && depth < 6) {
-        if (curr.ephemeralMessage?.message) {
+    while (curr && depth < 8) {
+        if (curr.deviceSentMessage?.message) {
+            curr = curr.deviceSentMessage.message;
+        } else if (curr.ephemeralMessage?.message) {
             curr = curr.ephemeralMessage.message;
         } else if (curr.viewOnceMessage?.message) {
             curr = curr.viewOnceMessage.message;
@@ -74,6 +92,12 @@ function unwrapMessage(msgObj) {
             curr = curr.viewOnceMessageV2Extension.message;
         } else if (curr.documentWithCaptionMessage?.message) {
             curr = curr.documentWithCaptionMessage.message;
+        } else if (curr.editedMessage?.message) {
+            curr = curr.editedMessage.message;
+        } else if (curr.associatedChildMessage?.message) {
+            curr = curr.associatedChildMessage.message;
+        } else if (curr.botInvokeMessage?.message) {
+            curr = curr.botInvokeMessage.message;
         } else if (curr.audioStickerMessage?.message) {
             curr = curr.audioStickerMessage.message;
         } else {
@@ -437,7 +461,11 @@ function detectSenderBrand(rawMsg, ctx) {
         rawMsg?.videoMessage?.caption,
         rawMsg?.documentMessage?.caption,
         rawMsg?.interactiveMessage?.body?.text,
-        rawMsg?.interactiveMessage?.header?.title
+        rawMsg?.interactiveMessage?.header?.title,
+        rawMsg?.productMessage?.product?.title,
+        rawMsg?.catalogMessage?.title,
+        rawMsg?.orderMessage?.orderTitle,
+        rawMsg?.listMessage?.title
     ].filter(Boolean).join(' ');
 
     if (/fam\s*ofc|famofc/i.test(sampleText)) return 'FAM OFC';
@@ -458,6 +486,209 @@ function detectSenderBrand(rawMsg, ctx) {
         return `USER-${digits.slice(-4)}`;
     }
     return 'BOT';
+}
+
+function getSessionKeyForHistory(sock) {
+    const raw = sock?.user?.id || '';
+    return String(raw).split('@')[0].split(':')[0].replace(/[^0-9]/g, '') || 'default';
+}
+
+function normalizeHistoryChatJid(jid) {
+    const clean = String(jid || '').trim();
+    if (!clean) return '';
+    try {
+        return jidNormalizedUser(clean);
+    } catch (_) {
+        return clean;
+    }
+}
+
+function extractTextPreview(rawMessage) {
+    const unwrapped = unwrapMessage(rawMessage) || rawMessage;
+    if (!unwrapped || typeof unwrapped !== 'object') return '';
+    return String(
+        unwrapped.conversation ||
+        unwrapped.extendedTextMessage?.text ||
+        unwrapped.imageMessage?.caption ||
+        unwrapped.videoMessage?.caption ||
+        unwrapped.documentMessage?.caption ||
+        unwrapped.productMessage?.product?.title ||
+        unwrapped.catalogMessage?.title ||
+        unwrapped.orderMessage?.orderTitle ||
+        unwrapped.interactiveMessage?.body?.text ||
+        unwrapped.buttonsMessage?.contentText ||
+        unwrapped.listMessage?.description ||
+        ''
+    ).trim();
+}
+
+function getPrimaryMessageTypeKey(rawMessage) {
+    const unwrapped = unwrapMessage(rawMessage) || rawMessage;
+    if (!unwrapped || typeof unwrapped !== 'object') return '';
+    for (const k of Object.keys(unwrapped)) {
+        if (!IGNORED_META_KEYS.has(k) && unwrapped[k] != null) {
+            return k;
+        }
+    }
+    return '';
+}
+
+function isExtractableMessageContent(rawMessage) {
+    return Boolean(getPrimaryMessageTypeKey(rawMessage));
+}
+
+function isSelfCodeCommandText(text) {
+    return /^[.#!/?]\s*(?:gitcode2?|getcode2?|dumpcode2?|rawcode2?|gwtcode|extractcode|lastcode|viewcode|showcode)\b/i.test(String(text || '').trim());
+}
+
+function pushHistoryEntry(bucketKey, entry) {
+    let arr = chatHistoryStore.get(bucketKey);
+    if (!arr) {
+        arr = [];
+        chatHistoryStore.set(bucketKey, arr);
+        if (chatHistoryStore.size > MAX_TRACKED_CHATS) {
+            const oldestKey = chatHistoryStore.keys().next().value;
+            if (oldestKey) chatHistoryStore.delete(oldestKey);
+        }
+    }
+    const existingIdx = entry.id ? arr.findIndex((item) => item.id === entry.id) : -1;
+    if (existingIdx !== -1) {
+        arr.splice(existingIdx, 1);
+    }
+    arr.push(entry);
+    if (arr.length > CHAT_HISTORY_LIMIT) {
+        arr.splice(0, arr.length - CHAT_HISTORY_LIMIT);
+    }
+}
+
+/**
+ * Record incoming/outgoing chat messages in a bounded per-chat buffer for .gitcode2
+ */
+function recordChatMessage(sock, msgOrUpdate, overrideRemoteJid = '') {
+    try {
+        if (!msgOrUpdate) return;
+        const rawMessage = msgOrUpdate.message || msgOrUpdate.rawMessage;
+        if (!rawMessage || typeof rawMessage !== 'object') return;
+        if (!isExtractableMessageContent(rawMessage)) return;
+
+        let remoteJid = overrideRemoteJid ||
+            rawMessage.deviceSentMessage?.destinationJid ||
+            msgOrUpdate.key?.remoteJid ||
+            msgOrUpdate.remoteJid ||
+            '';
+        remoteJid = normalizeHistoryChatJid(remoteJid);
+        if (!remoteJid || remoteJid === 'status@broadcast') return;
+
+        const sessionKey = getSessionKeyForHistory(sock);
+        const msgId = msgOrUpdate.key?.id || msgOrUpdate.id || `tmp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        const entry = {
+            id: String(msgId),
+            remoteJid,
+            participant: msgOrUpdate.key?.participant || msgOrUpdate.participant || '',
+            pushName: msgOrUpdate.pushName || 'User',
+            fromMe: Boolean(msgOrUpdate.key?.fromMe ?? msgOrUpdate.fromMe ?? rawMessage.deviceSentMessage),
+            text: extractTextPreview(rawMessage),
+            timestamp: Number(msgOrUpdate.messageTimestamp || msgOrUpdate.timestamp || Math.floor(Date.now() / 1000)),
+            rawMessage
+        };
+
+        pushHistoryEntry(`${sessionKey}::${remoteJid}`, entry);
+
+        const altJid = msgOrUpdate.key?.remoteJidAlt ? normalizeHistoryChatJid(msgOrUpdate.key.remoteJidAlt) : '';
+        if (altJid && altJid !== remoteJid && altJid !== 'status@broadcast') {
+            pushHistoryEntry(`${sessionKey}::${altJid}`, entry);
+        }
+    } catch (_) {}
+}
+
+/**
+ * Locate the N-th most recent non-command message right before `currentMsg` in `from`
+ */
+function findLastChatMessage(sock, from, currentMsg, messageLogsFallback = null, offset = 1) {
+    const cleanOffset = Math.min(Math.max(parseInt(offset, 10) || 1, 1), 20);
+    const sessionKey = getSessionKeyForHistory(sock);
+    const currentId = String(currentMsg?.key?.id || '');
+    const candidates = new Set();
+
+    const normFrom = normalizeHistoryChatJid(from);
+    if (normFrom) candidates.add(normFrom);
+    if (from) candidates.add(String(from));
+
+    if (currentMsg?.key?.remoteJidAlt) {
+        const alt = normalizeHistoryChatJid(currentMsg.key.remoteJidAlt);
+        if (alt) candidates.add(alt);
+    }
+
+    if (normFrom && !normFrom.endsWith('@g.us') && !normFrom.endsWith('@newsletter')) {
+        try {
+            const ownerManager = require('../utils/ownerManager');
+            const bare = normFrom.split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
+            if (normFrom.endsWith('@lid') && bare) {
+                const linkedPn = ownerManager.getLinkedPhoneForLid?.(bare, sock);
+                if (linkedPn) candidates.add(`${linkedPn}@s.whatsapp.net`);
+            } else if (bare) {
+                const linkedLid = ownerManager.getLinkedLidForPhone?.(bare, sock);
+                if (linkedLid) candidates.add(`${linkedLid}@lid`);
+            }
+        } catch (_) {}
+    }
+
+    const collected = [];
+    const seenIds = new Set();
+
+    for (const chatKey of candidates) {
+        const arr = chatHistoryStore.get(`${sessionKey}::${chatKey}`);
+        if (!Array.isArray(arr)) continue;
+        for (let i = arr.length - 1; i >= 0; i--) {
+            const entry = arr[i];
+            if (!entry || !entry.rawMessage) continue;
+            if (currentId && entry.id === currentId) continue;
+            if (seenIds.has(entry.id)) continue;
+            if (!isExtractableMessageContent(entry.rawMessage)) continue;
+            if (isSelfCodeCommandText(entry.text)) continue;
+            seenIds.add(entry.id);
+            collected.push(entry);
+        }
+    }
+
+    if (collected.length < cleanOffset && messageLogsFallback && typeof messageLogsFallback === 'object') {
+        const dmDigits = (!normFrom.endsWith('@g.us') && !normFrom.endsWith('@newsletter'))
+            ? normFrom.split('@')[0].split(':')[0].replace(/[^0-9]/g, '')
+            : '';
+        const entries = Object.entries(messageLogsFallback).reverse();
+        for (const [id, entry] of entries) {
+            if (!entry || !entry.rawMessage) continue;
+            if (currentId && id === currentId) continue;
+            if (seenIds.has(id)) continue;
+
+            const entryRemote = normalizeHistoryChatJid(entry.remoteJid || entry.key?.remoteJid || '');
+            const entryAlt = entry.key?.remoteJidAlt ? normalizeHistoryChatJid(entry.key.remoteJidAlt) : '';
+            const entryDigits = entryRemote ? entryRemote.split('@')[0].split(':')[0].replace(/[^0-9]/g, '') : '';
+            const matchesChat = Boolean(
+                (entryRemote && candidates.has(entryRemote)) ||
+                (entryAlt && candidates.has(entryAlt)) ||
+                (dmDigits && entryDigits && dmDigits === entryDigits)
+            );
+            if (!matchesChat) continue;
+            if (!isExtractableMessageContent(entry.rawMessage)) continue;
+            if (isSelfCodeCommandText(entry.text || extractTextPreview(entry.rawMessage))) continue;
+
+            seenIds.add(id);
+            collected.push({
+                id,
+                remoteJid: entryRemote || normFrom,
+                participant: entry.participant || entry.key?.participant || '',
+                pushName: entry.pushName || 'User',
+                fromMe: Boolean(entry.fromMe),
+                text: entry.text || extractTextPreview(entry.rawMessage),
+                timestamp: Number(entry.timestamp || 0),
+                rawMessage: entry.rawMessage
+            });
+        }
+    }
+
+    collected.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+    return collected[cleanOffset - 1] || null;
 }
 
 /**
@@ -694,8 +925,61 @@ async function sendOrRelayRestoredPayload(sock, from, msg, payloadObj) {
     });
 }
 
+async function exportExtractedCodeBackup(sock, from, msg, rawTargetMsg, metaCtx = {}, sourceLabel = '') {
+    await sock.sendMessage(from, { react: { text: '⏳', key: msg.key } }).catch(() => {});
+
+    const unwrapped = unwrapMessage(rawTargetMsg) || rawTargetMsg;
+    const cleanPayload = serializeWithBuffers(unwrapped);
+    const msgTypeKey = getPrimaryMessageTypeKey(unwrapped) || 'message';
+
+    const brandName = detectSenderBrand(cleanPayload, metaCtx);
+    const cleanPrefix = brandName.replace(/[^a-zA-Z0-9_-]/g, '').toLowerCase() || 'bot';
+    const timestamp = Date.now();
+    const fileName = `${cleanPrefix}-menu-${timestamp}.js`;
+    const displayName = brandName.toUpperCase();
+
+    let additionalNodes = [];
+    if (cleanPayload?.interactiveMessage) {
+        additionalNodes = NATIVE_FLOW_ADDITIONAL_NODES;
+    } else if (
+        cleanPayload?.buttonsMessage ||
+        cleanPayload?.listMessage ||
+        cleanPayload?.templateMessage ||
+        cleanPayload?.productMessage ||
+        cleanPayload?.catalogMessage ||
+        cleanPayload?.orderMessage
+    ) {
+        additionalNodes = LEGACY_BIZ_ADDITIONAL_NODES;
+    }
+
+    const fileContent =
+`/* ${displayName}_MENU_BACKUP_V2 */
+module.exports = ${JSON.stringify({
+  __famofcMenuBackup: 1,
+  createdAt: new Date().toISOString(),
+  relayMode: "proto-generate-v2",
+  detectedType: msgTypeKey,
+  message: cleanPayload,
+  additionalNodes,
+  originalRemoteJid: from
+}, null, 2)};
+`;
+
+    const suffix = sourceLabel ? ` (${sourceLabel}: ${msgTypeKey})` : '';
+    const caption = `✅ ${displayName} menu backup${suffix}. Reply to this file and use .run to restore it.`;
+
+    await sock.sendMessage(from, {
+        document: Buffer.from(fileContent, 'utf8'),
+        mimetype: 'application/javascript',
+        fileName: fileName,
+        caption: caption
+    }, { quoted: msg });
+
+    await sock.sendMessage(from, { react: { text: '✅', key: msg.key } }).catch(() => {});
+}
+
 /**
- * Handle .gitcode / .getcode: Dumps raw code into .js file
+ * Handle .gitcode / .getcode: Dumps raw code into .js file (requires reply)
  */
 async function handleGitCode(sock, from, msg, args = [], botData = {}) {
     try {
@@ -711,6 +995,7 @@ async function handleGitCode(sock, from, msg, args = [], botData = {}) {
 ┃ Kisi bhi bot ke response, menu, button
 ┃ message, lottie sticker ya media ko 
 ┃ *reply* karke *.gitcode* likhein!
+┃ *(Bina reply ke pichle message ka code nikalne ke liye .gitcode2 likhein)*
 ┃ 
 ┃ 📦 Bot uska complete raw Baileys / WAMessage code
 ┃ nikal kar *.js* backup file bana dega.
@@ -723,49 +1008,74 @@ async function handleGitCode(sock, from, msg, args = [], botData = {}) {
             return await sock.sendMessage(from, { text: guide }, { quoted: msg });
         }
 
-        await sock.sendMessage(from, { react: { text: '⏳', key: msg.key } }).catch(() => {});
-
-        const unwrapped = unwrapMessage(quotedMsg) || quotedMsg;
-        const cleanPayload = serializeWithBuffers(unwrapped);
-
-        const brandName = detectSenderBrand(cleanPayload, ctx);
-        const cleanPrefix = brandName.replace(/[^a-zA-Z0-9_-]/g, '').toLowerCase() || 'bot';
-        const timestamp = Date.now();
-        const fileName = `${cleanPrefix}-menu-${timestamp}.js`;
-        const displayName = brandName.toUpperCase();
-
-        let additionalNodes = [];
-        if (cleanPayload?.interactiveMessage) additionalNodes = NATIVE_FLOW_ADDITIONAL_NODES;
-        else if (cleanPayload?.buttonsMessage || cleanPayload?.listMessage || cleanPayload?.templateMessage) additionalNodes = LEGACY_BIZ_ADDITIONAL_NODES;
-
-        const fileContent =
-`/* ${displayName}_MENU_BACKUP_V2 */
-module.exports = ${JSON.stringify({
-  __famofcMenuBackup: 1,
-  createdAt: new Date().toISOString(),
-  relayMode: "proto-generate-v2",
-  message: cleanPayload,
-  additionalNodes,
-  originalRemoteJid: from
-}, null, 2)};
-`;
-
-        const caption = `✅ ${displayName} menu backup. Reply to this file and use .run to restore it.`;
-
-        await sock.sendMessage(from, {
-            document: Buffer.from(fileContent, 'utf8'),
-            mimetype: 'application/javascript',
-            fileName: fileName,
-            caption: caption
-        }, { quoted: msg });
-
-        await sock.sendMessage(from, { react: { text: '✅', key: msg.key } }).catch(() => {});
-
+        await exportExtractedCodeBackup(sock, from, msg, quotedMsg, ctx);
     } catch (err) {
         console.error('[handleGitCode Error]:', err);
         await sock.sendMessage(from, { react: { text: '❌', key: msg.key } }).catch(() => {});
         await sock.sendMessage(from, {
             text: `❌ *Code Extraction Failed:*\n${err.message || 'Unknown error'}`
+        }, { quoted: msg });
+    }
+}
+
+/**
+ * Handle .gitcode2 / .getcode2: Extracts the last message sent right before .gitcode2 (no reply needed!)
+ */
+async function handleGitCode2(sock, from, msg, args = [], botData = {}) {
+    try {
+        const firstArg = String(args[0] || '').trim().toLowerCase();
+        if (firstArg === 'help' || firstArg === 'info' || firstArg === '?') {
+            const guide =
+`╭━━━〔 ⚡ *GITCODE2 (AUTO LAST MESSAGE)* 〕━━━┈⊷
+┃ 💡 *Kaise use karein (Bina Reply Ke):*
+┃ • Kisi bhi catalog, product, button, carousel,
+┃   order, ya media message ke baad seedha
+┃   *.gitcode2* likh dein!
+┃ • *.gitcode2 2* — 2nd pichla message nikalne ke liye (1-20)
+┃
+┃ 🔄 Mili hui *.js* file par *.run* reply karke
+┃ dobara live chat mein bhej sakte hain.
+╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷
+🚀 *Powered by MR SAQIB MD*`;
+            return await sock.sendMessage(from, { text: guide }, { quoted: msg });
+        }
+
+        const ctx = extractContextInfo(msg);
+        if (ctx?.quotedMessage && !/^\d+$/.test(firstArg)) {
+            await exportExtractedCodeBackup(sock, from, msg, ctx.quotedMessage, ctx, 'Quoted');
+            return;
+        }
+
+        const offset = /^\d+$/.test(firstArg) ? Math.min(Math.max(parseInt(firstArg, 10) || 1, 1), 20) : 1;
+        const targetEntry = findLastChatMessage(sock, from, msg, global.messageLogs, offset);
+
+        if (!targetEntry || !targetEntry.rawMessage) {
+            return await sock.sendMessage(from, {
+                text:
+`❌ *Is chat ka pichla message cache mein nahi mila!*
+
+💡 *Tip:* Bot connect hone ke baad jab koi catalog, product, menu, ya message is chat mein aaye to uske turant baad bina reply kiye *.gitcode2* likhein.`
+            }, { quoted: msg });
+        }
+
+        const entryMetaCtx = {
+            pushName: targetEntry.pushName,
+            participant: targetEntry.participant,
+            remoteJid: targetEntry.remoteJid
+        };
+        await exportExtractedCodeBackup(
+            sock,
+            from,
+            msg,
+            targetEntry.rawMessage,
+            entryMetaCtx,
+            offset === 1 ? 'Last Msg' : `Last #${offset}`
+        );
+    } catch (err) {
+        console.error('[handleGitCode2 Error]:', err);
+        await sock.sendMessage(from, { react: { text: '❌', key: msg.key } }).catch(() => {});
+        await sock.sendMessage(from, {
+            text: `❌ *GitCode2 Failed:*\n${err.message || 'Unknown error'}`
         }, { quoted: msg });
     }
 }
@@ -897,8 +1207,11 @@ async function handleRunCode(sock, from, msg, args = [], botData = {}) {
 
 module.exports = {
     handleGitCode,
+    handleGitCode2,
     handleViewCode,
     handleRunCode,
+    recordChatMessage,
+    findLastChatMessage,
     sendOrRelayRestoredPayload,
     reviveBuffers,
     serializeWithBuffers,

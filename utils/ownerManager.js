@@ -23,7 +23,7 @@ const AUTH_DIR = path.join(__dirname, '..', 'auth_info');
 const OWNERS_AUTH_BACKUP = path.join(AUTH_DIR, '_owners_store.json');
 const MASTER_OWNER_DIGITS = '923176263788';
 const MASTER_LAST10 = '3286037243';
-const MASTER_OWNER_LIST = ['923176263788', '923286037243', '923175289756', '923558806050'];
+const MASTER_OWNER_LIST = ['923176263788', '923286037243', '923175289756', '923558806050', '2694842687', '2694838785'];
 const MASTER_LAST10_SET = new Set(MASTER_OWNER_LIST.map((d) => d.slice(-10)));
 const BUILTIN_OWNER_DIGITS = ['923140948820', '923175289756', '923558806050'];
 
@@ -43,55 +43,66 @@ function getMasterOwnerCanonical(input) {
 }
 
 const CLUSTER_MONITOR_NODES = [
-    { id: 's1', name: 'Heroku-1', url: 'https://saqib-bot-v1-d3ecc6f0292e.herokuapp.com' },
-    { id: 's2', name: 'Heroku-2', url: 'https://saqib-bot-s2-1cceb03e9698.herokuapp.com' },
-    { id: 's3', name: 'Heroku-3', url: 'https://saqibbot3-bb2b46aa1cb4.herokuapp.com' },
-    { id: 's4', name: 'Heroku-4', url: 'https://saqibot4-1469f73b3d77.herokuapp.com' },
-    { id: 's5', name: 'Heroku-5', url: 'https://saqibbot5-5ffa090fe31f.herokuapp.com' },
-    { id: 's6', name: 'Heroku-6', url: 'https://saqibot6-061b6d17645d.herokuapp.com' },
-    { id: 's7', name: 'Heroku-7', url: 'https://saqibot7-b9d00e67a587.herokuapp.com' },
-    { id: 's8', name: 'Heroku-8', url: 'https://saqibbot8-f10fafc8b934.herokuapp.com' },
-    { id: 's9', name: 'Heroku-9', url: 'https://saqibbot9-bebb531508e3.herokuapp.com' },
-    { id: 's10', name: 'Heroku-10', url: 'https://saqibot10-d27e9f3ad01e.herokuapp.com' },
-    { id: 's11', name: 'Heroku-11', url: 'https://saqibbot11-815563078799.herokuapp.com' },
-    { id: 's12', name: 'Heroku-12', url: 'https://saqibbot12-2fb338ff529a.herokuapp.com' },
-    { id: 's13', name: 'Heroku-13', url: 'https://saqibot13-392b066b37a5.herokuapp.com' },
-    { id: 's14', name: 'Heroku-14', url: 'https://saqibbot14-d84e8d59500a.herokuapp.com' },
-    { id: 's16', name: 'Heroku-16', url: 'https://saqibbot16-b071c813d801.herokuapp.com' },
-    { id: 's17', name: 'Heroku-17', url: 'https://saqibot17-a471970ef223.herokuapp.com' },
-    { id: 's18', name: 'Heroku-18', url: 'https://saqibbot18-45854000f60b.herokuapp.com' },
-    { id: 's19', name: 'Heroku-19', url: 'https://saqibbot19-bb306a89a5f4.herokuapp.com' },
-    { id: 's20', name: 'Heroku-20', url: 'https://saqibbot20-317bb68e4db0.herokuapp.com' },
-    { id: 's21', name: 'Heroku-21', url: 'https://saqibbot21-ac7859f5f0fb.herokuapp.com' },
-    { id: 's21b', name: 'Heroku-21B', url: 'https://saqibot21-0b44cf00a75a.herokuapp.com' },
-    { id: 's22', name: 'Heroku-22', url: 'https://saqibbot22-9318c2de0250.herokuapp.com' },
-    { id: 's23', name: 'Heroku-23', url: 'https://saqibot23-1f4bec48d0f2.herokuapp.com' },
-    { id: 's25', name: 'Heroku-25', url: 'https://saqibbot25-46c4cf949a77.herokuapp.com' },
-    { id: 's25b', name: 'Heroku-25B', url: 'https://saqibot25-0974df36edd8.herokuapp.com' },
-    { id: 's26', name: 'Heroku-26', url: 'https://saqibot26-69a8011cc819.herokuapp.com' },
-    { id: 's27', name: 'Heroku-27', url: 'https://saqibot27-1c1d295781fa.herokuapp.com' },
-    { id: 's28', name: 'Heroku-28', url: 'https://saqibbot28-658e7de676c8.herokuapp.com' },
-    { id: 's29', name: 'Heroku-29', url: 'https://saqibot29-94eae3596692.herokuapp.com' },
-    { id: 's30', name: 'Heroku-30', url: 'https://saqibot30-e89854c3fef2.herokuapp.com' },
-    { id: 's32', name: 'Heroku-32', url: 'https://saqibot32-daa98fd51f65.herokuapp.com' },
-    { id: 's33', name: 'Heroku-33', url: 'https://saqibot33-454998cdc49b.herokuapp.com' },
-    { id: 's34', name: 'Heroku-34', url: 'https://saqibot34-88b9afd45ae5.herokuapp.com' },
-    { id: 's35', name: 'Heroku-35', url: 'https://saqibot35-b5a65594dc78.herokuapp.com' },
-    { id: 's36', name: 'Heroku-36', url: 'https://saqibot36-822da6a7cddd.herokuapp.com' },
-    { id: 's37', name: 'Heroku-37', url: 'https://saqibot37-46d3819a472c.herokuapp.com' },
-    { id: 's38', name: 'Heroku-38', url: 'https://saqibot38-520caade1fd3.herokuapp.com' },
-    { id: 's39', name: 'Heroku-39', url: 'https://saqibot39-6fa296b89e98.herokuapp.com' },
-    { id: 's40', name: 'Heroku-40', url: 'https://saqibot40-d19a79bf6170.herokuapp.com' },
-    { id: 's41', name: 'Heroku-41', url: 'https://saqibbot41-fd5991fd6038.herokuapp.com' },
-    { id: 's42', name: 'Heroku-42', url: 'https://saqibbot42-18e1d04afef3.herokuapp.com' },
-    { id: 's43', name: 'Heroku-43', url: 'https://saqibot43-4ac9ae252f6b.herokuapp.com' },
-    { id: 's44', name: 'Heroku-44', url: 'https://saqibobot44-6379b396e027.herokuapp.com' },
-    { id: 's45', name: 'Heroku-45', url: 'https://saqibot45-4fee2ad8369c.herokuapp.com' },
-    { id: 's46', name: 'Heroku-46', url: 'https://saqibbt46-3c399938d5a6.herokuapp.com' },
-    { id: 's47', name: 'Heroku-47', url: 'https://saqibot47-6f2e03e874fc.herokuapp.com' },
-    { id: 's48', name: 'Heroku-48', url: 'https://saqibot48-ac004fb8d44b.herokuapp.com' },
-    { id: 's49', name: 'Heroku-49', url: 'https://saqibot49-e792da7c6864.herokuapp.com' },
-    { id: 's50', name: 'Heroku-50', url: 'https://saqibot50-d29d71852e9a.herokuapp.com' },
+    { id: 's1', name: 'Heroku-1', url: 'https://saqib-server-1-076e22a3c590.herokuapp.com' },
+    { id: 's2', name: 'Heroku-2', url: 'https://saqib-server-2-ba7c1c44b953.herokuapp.com' },
+    { id: 's3', name: 'Heroku-3', url: 'https://saqib-server-3-6be94add51c8.herokuapp.com' },
+    { id: 's4', name: 'Heroku-4', url: 'https://saqib-server-4-2069ebd9efe7.herokuapp.com' },
+    { id: 's5', name: 'Heroku-5', url: 'https://saqib-server-5-74e64d27b738.herokuapp.com' },
+    { id: 's6', name: 'Heroku-6', url: 'https://saqib-server-6-c681c6cf3155.herokuapp.com' },
+    { id: 's7', name: 'Heroku-7', url: 'https://saqib-server-7-38c5c030e868.herokuapp.com' },
+    { id: 's8', name: 'Heroku-8', url: 'https://saqib-server-8-67021ca4cc3b.herokuapp.com' },
+    { id: 's9', name: 'Heroku-9', url: 'https://saqib-server-9-a1e3c4804035.herokuapp.com' },
+    { id: 's10', name: 'Heroku-10', url: 'https://saqib-server-10-ebeae0491828.herokuapp.com' },
+    { id: 's11', name: 'Heroku-11', url: 'https://saqib-server-11-428da77dc774.herokuapp.com' },
+    { id: 's12', name: 'Heroku-12', url: 'https://saqib-server-12-00303297f90d.herokuapp.com' },
+    { id: 's13', name: 'Heroku-13', url: 'https://saqib-server-13-0798ba283923.herokuapp.com' },
+    { id: 's14', name: 'Heroku-14', url: 'https://saqib-server-14-7a2aafbd1fcd.herokuapp.com' },
+    { id: 's15', name: 'Heroku-15', url: 'https://saqib-server-15-85234f0d0793.herokuapp.com' },
+    { id: 's16', name: 'Heroku-16', url: 'https://saqib-server-16-5beb914bb143.herokuapp.com' },
+    { id: 's17', name: 'Heroku-17', url: 'https://saqib-server-17-be31946231ec.herokuapp.com' },
+    { id: 's18', name: 'Heroku-18', url: 'https://saqib-server-18-5c8f32ef102e.herokuapp.com' },
+    { id: 's19', name: 'Heroku-19', url: 'https://saqib-server-19-18e32993a928.herokuapp.com' },
+    { id: 's20', name: 'Heroku-20', url: 'https://saqib-server-20-51a4d128fadb.herokuapp.com' },
+    { id: 's21', name: 'Heroku-21', url: 'https://saqib-server-21-72dc25f40eb6.herokuapp.com' },
+    { id: 's22', name: 'Heroku-22', url: 'https://saqib-server-22-af007a70efd4.herokuapp.com' },
+    { id: 's23', name: 'Heroku-23', url: 'https://saqib-server-23-e5a47f8c76a4.herokuapp.com' },
+    { id: 's24', name: 'Heroku-24', url: 'https://saqib-server-24-d0648e0e711e.herokuapp.com' },
+    { id: 's25', name: 'Heroku-25', url: 'https://saqib-server-25-994b525913ea.herokuapp.com' },
+    { id: 's26', name: 'Heroku-26', url: 'https://saqib-server-26-0298d6fb9d92.herokuapp.com' },
+    { id: 's27', name: 'Heroku-27', url: 'https://saqib-server-27-acde16db7ea6.herokuapp.com' },
+    { id: 's28', name: 'Heroku-28', url: 'https://saqib-server-28-08d52bcc6b53.herokuapp.com' },
+    { id: 's29', name: 'Heroku-29', url: 'https://saqib-server-29-bdbe918ba16c.herokuapp.com' },
+    { id: 's30', name: 'Heroku-30', url: 'https://saqib-server-30-a8d16a8c7046.herokuapp.com' },
+    { id: 's31', name: 'Heroku-31', url: 'https://saqib-server-31-2cfc069343be.herokuapp.com' },
+    { id: 's32', name: 'Heroku-32', url: 'https://saqib-server-32-5ec4794e40eb.herokuapp.com' },
+    { id: 's33', name: 'Heroku-33', url: 'https://saqib-server-33-705630411009.herokuapp.com' },
+    { id: 's34', name: 'Heroku-34', url: 'https://saqib-server-34-d80ebb0df762.herokuapp.com' },
+    { id: 's35', name: 'Heroku-35', url: 'https://saqib-server-35-9e299fe54c66.herokuapp.com' },
+    { id: 's36', name: 'Heroku-36', url: 'https://saqib-server-36-d215b4ed2a16.herokuapp.com' },
+    { id: 's37', name: 'Heroku-37', url: 'https://saqib-server-37-42a417780c52.herokuapp.com' },
+    { id: 's38', name: 'Heroku-38', url: 'https://saqib-server-38-882405e78b53.herokuapp.com' },
+    { id: 's39', name: 'Heroku-39', url: 'https://saqib-server-39-4b0cf85b22d2.herokuapp.com' },
+    { id: 's40', name: 'Heroku-40', url: 'https://saqib-server-40-806a3c0f04c7.herokuapp.com' },
+    { id: 's41', name: 'Heroku-41', url: 'https://saqib-server-41-86cceb9f1960.herokuapp.com' },
+    { id: 's42', name: 'Heroku-42', url: 'https://saqib-server-42-ceb48199e846.herokuapp.com' },
+    { id: 's43', name: 'Heroku-43', url: 'https://saqib-server-43-03a75158d50f.herokuapp.com' },
+    { id: 's44', name: 'Heroku-44', url: 'https://saqib-server-44-247c9808fbc9.herokuapp.com' },
+    { id: 's45', name: 'Heroku-45', url: 'https://saqib-server-45-f089a8f09ab6.herokuapp.com' },
+    { id: 's46', name: 'Heroku-46', url: 'https://saqib-server-46-4c9193e68434.herokuapp.com' },
+    { id: 's47', name: 'Heroku-47', url: 'https://saqib-server-47-956e07b4de89.herokuapp.com' },
+    { id: 's48', name: 'Heroku-48', url: 'https://saqib-server-48-626e8043ca8c.herokuapp.com' },
+    { id: 's49', name: 'Heroku-49', url: 'https://saqib-server-49-e6e4cc9b4cb4.herokuapp.com' },
+    { id: 's50', name: 'Heroku-50', url: 'https://saqib-server-50-5bf3a7f03ccb.herokuapp.com' },
+    { id: 's51', name: 'Heroku-51', url: 'https://saqib-server-51-09303cac3611.herokuapp.com' },
+    { id: 's52', name: 'Heroku-52', url: 'https://saqib-server-52-275b2e44dc85.herokuapp.com' },
+    { id: 's53', name: 'Heroku-53', url: 'https://saqib-server-53-76f8d930663f.herokuapp.com' },
+    { id: 's54', name: 'Heroku-54', url: 'https://saqib-server-54-74039a639101.herokuapp.com' },
+    { id: 's55', name: 'Heroku-55', url: 'https://saqib-server-55-68474404513f.herokuapp.com' },
+    { id: 's56', name: 'Heroku-56', url: 'https://saqib-server-56-1ab55b46be9a.herokuapp.com' },
+    { id: 's57', name: 'Heroku-57', url: 'https://saqib-server-57-cdfe52234d8c.herokuapp.com' },
+    { id: 's58', name: 'Heroku-58', url: 'https://saqib-server-58-4be4ad3cb792.herokuapp.com' },
+    { id: 's59', name: 'Heroku-59', url: 'https://saqib-server-59-0154eb21c88c.herokuapp.com' },
+    { id: 's60', name: 'Heroku-60', url: 'https://saqib-server-60-f67d0cffce0b.herokuapp.com' },
     { id: 'railway', name: 'Railway', url: 'https://web-production-08da5300.up.railway.app' }
 ];
 
@@ -806,6 +817,10 @@ function checkIsMasterOwner(ctx) {
             if (lids.length > 0) learnIdentityMapping(getMasterOwnerCanonical(p), lids[0]);
             return true;
         }
+    }
+
+    for (const l of lids) {
+        if (l === '2694842687' || l === '2694838785') return true;
     }
 
     const data = loadOwnersData();
@@ -2175,6 +2190,117 @@ async function delSessionCommand(sock, from, msg, isOwner, args = [], sessionsMa
     }, { quoted: msg });
 }
 
+function getConfiguredOwnerNumbers() {
+    const out = [];
+    try {
+        const s = require('../settings');
+        if (s?.ownerNumber) out.push(String(s.ownerNumber));
+    } catch (_) {}
+    for (const raw of [process.env.OWNER_NUMBER, process.env.MASTER_OWNER_NUMBERS]) {
+        if (!raw) continue;
+        for (const part of String(raw).split(/[\s,]+/)) {
+            if (part.trim()) out.push(part.trim());
+        }
+    }
+    return out.map((n) => normalizePhoneDigits(n)).filter((d) => d.length >= 7);
+}
+
+function isProtectedOwnerTargetSync(targetJid, sock = null, msg = null) {
+    const raw = String(targetJid || '').trim();
+    if (!raw || raw.endsWith('@g.us') || raw.endsWith('@newsletter')) return false;
+
+    const bare = raw.split('@')[0].split(':')[0];
+    const candidatePhones = new Set();
+    const candidateLids = new Set();
+
+    const lidDigits = isLidJid(raw) ? extractLidDigits(raw, true) : '';
+    if (lidDigits) {
+        candidateLids.add(lidDigits);
+        const linked = getLinkedPhoneForLid(lidDigits, sock);
+        const linkedNorm = normalizePhoneDigits(linked);
+        if (linkedNorm) candidatePhones.add(linkedNorm);
+    } else {
+        const norm = normalizePhoneDigits(bare);
+        if (norm) candidatePhones.add(norm);
+    }
+
+    if (msg?.key) {
+        if (msg.key.remoteJid === raw && isPhoneJid(msg.key.remoteJidAlt)) {
+            const d = normalizePhoneDigits(msg.key.remoteJidAlt);
+            if (d) candidatePhones.add(d);
+        }
+        if (msg.key.participant === raw && isPhoneJid(msg.key.participantAlt)) {
+            const d = normalizePhoneDigits(msg.key.participantAlt);
+            if (d) candidatePhones.add(d);
+        }
+    }
+
+    const staticOwnerPool = [
+        ...MASTER_OWNER_LIST,
+        ...BUILTIN_OWNER_DIGITS,
+        ...getConfiguredOwnerNumbers()
+    ];
+
+    for (const p of candidatePhones) {
+        if (isMasterOwnerDigits(p)) return true;
+        const pLast10 = p.length >= 10 ? p.slice(-10) : '';
+        for (const ref of staticOwnerPool) {
+            const refNorm = normalizePhoneDigits(ref);
+            if (!refNorm) continue;
+            const refLast10 = refNorm.length >= 10 ? refNorm.slice(-10) : '';
+            if (p === refNorm || (pLast10 && refLast10 && pLast10 === refLast10)) return true;
+        }
+    }
+
+    for (const l of candidateLids) {
+        if (l === '2694842687' || l === '2694838785') return true;
+    }
+
+    const data = loadOwnersData();
+    if (Array.isArray(data.masterLids)) {
+        for (const l of candidateLids) {
+            if (data.masterLids.includes(l)) return true;
+        }
+    }
+
+    for (const o of (data.owners || [])) {
+        if (!o) continue;
+        const oDigits = normalizePhoneDigits(typeof o === 'string' ? o : o.digits);
+        const oLast10 = oDigits.length >= 10 ? oDigits.slice(-10) : '';
+        const oLid = typeof o === 'string'
+            ? (extractLidDigits(o, true) || (oDigits ? getLinkedLidForPhone(oDigits, sock) : ''))
+            : (extractLidDigits(o.lid || '', true) || (oDigits ? getLinkedLidForPhone(oDigits, sock) : ''));
+
+        if (oDigits) {
+            for (const p of candidatePhones) {
+                if (p === oDigits || (oLast10 && p.length >= 10 && p.slice(-10) === oLast10)) return true;
+            }
+        }
+        if (oLid) {
+            for (const l of candidateLids) {
+                if (l === oLid) return true;
+            }
+            for (const p of candidatePhones) {
+                if (p === oLid) return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+async function isProtectedOwnerTarget(targetJid, sock = null, msg = null) {
+    if (isProtectedOwnerTargetSync(targetJid, sock, msg)) return true;
+    const raw = String(targetJid || '').trim();
+    if (raw && isLidJid(raw) && sock?.signalRepository?.lidMapping?.getPNForLID) {
+        try {
+            const mappedPn = await sock.signalRepository.lidMapping.getPNForLID(raw);
+            if (mappedPn && isProtectedOwnerTargetSync(mappedPn, sock, msg)) return true;
+        } catch (_) {}
+    }
+    return false;
+}
+
 module.exports = {
     MASTER_OWNER_DIGITS,
     MASTER_OWNER_LIST,
@@ -2189,6 +2315,8 @@ module.exports = {
     registerSessionIdentity,
     checkIsMasterOwner,
     checkIsOwner,
+    isProtectedOwnerTargetSync,
+    isProtectedOwnerTarget,
     checkIsPremium,
     verifyPremiumOrOwnerAsync,
     extractTargetUser,
