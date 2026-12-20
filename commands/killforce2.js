@@ -7,6 +7,7 @@ module.exports = {
   "message": {
     "interactiveMessage": {
       "header": {
+        "title": "",
         "hasMediaAttachment": false
       },
       "body": {
@@ -39,8 +40,8 @@ module.exports = {
             {
               "tag": "native_flow",
               "attrs": {
-                "v": "2",
-                "name": "call_permission_request"
+                "v": "9",
+                "name": "mixed"
               }
             }
           ]
