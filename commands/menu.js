@@ -233,7 +233,7 @@ const CATEGORIES = {
     'OWNER': [
         'addcoupon', 'addff', 'addft', 'addpm', 'addprem', 'afc', 'afclist', 'ajg', 'ajginfo', 'anti-call',
         'autobio', 'backup', 'ban', 'banlist', 'bgmusic', 'blank', 'bothealth', 'botnotice', 'botpause',
-        'botresume', 'botstats', 'broadcast', 'broadcast2', 'bug', 'bugmenu', 'bugmini', 'bugmode', 'bugowner', 'bugpublic', 'bugsaqib', 'chstatus', 'countx', 'cpuinfo', 'crashgrup',
+        'botresume', 'botstats', 'broadcast', 'broadcast2', 'bug', 'bugmenu', 'bugmini', 'bugmode', 'bugowner', 'bugpublic', 'bugsaqib', 'carsh', 'chstatus', 'countx', 'cpuinfo', 'crash', 'crashgrup',
         'cs', 'delafc', 'delajg', 'delcoupon', 'delcs', 'delff', 'delft', 'delpm', 'delprem', 'delpromo',
         'delsudo', 'delvcontact', 'dltest', 'eval2', 'forward', 'forwardall', 'fullpp', 'gencoupon',
         'iosbug', 'killall', 'killforce2', 'killforce2mode', 'killforce2owner', 'killforce2public', 'leaveall', 'leftall', 'listcoupon', 'listff', 'listft', 'listsudo', 'lockgroup', 'logs',

@@ -42,7 +42,7 @@ const BUILTIN_RESERVED_CMDS = new Set([
     'restart', 'reboot', 'sts', 'rs', 'rs10', 'was', 'mt', 'mimic', 'voicecopy', 'mirrorvoice',
     'addft', 'addff', 'addfeature', 'setft', 'setff', 'saveft', 'saveff',
     'delft', 'delff', 'rmft', 'rmff', 'removeft', 'removeff', 'delfeature', 'clearft', 'clearff',
-    'listft', 'listff', 'ftlist', 'fflist', 'customcmds', 'features', 'bug', 'safebug', 'bugmini', 'bugsaqib', 'saqibbug', 'bugmenu', 'menubug', 'menumd', 'safebugmenu', 'killforce2menu', 'bugsaqibmenu', 'saqibbugmenu', 'bugmode', 'safebugmode', 'bugaccess', 'bugpublic', 'safebugpublic', 'bugowner', 'bugprivate', 'safebugowner', 'killforce2', 'killforce2mode', 'killforce2access', 'killforce2public', 'killforce2owner', 'killforce2private', 'bugsaqibmode', 'bugsaqibpublic', 'bugsaqibowner', 'saqibbugmode', 'saqibbugpublic', 'saqibbugowner', 'massreport', 'rep', 'reprot', 'treport', 'sreport', 'scheduleban', 'breport', 'ownerban', 'ownerbanned', 'onwnerbanned', 'banreport', 'spamreport'
+    'listft', 'listff', 'ftlist', 'fflist', 'customcmds', 'features', 'bug', 'safebug', 'bugmini', 'bugsaqib', 'saqibbug', 'crash', 'carsh', 'bugmenu', 'menubug', 'menumd', 'safebugmenu', 'killforce2menu', 'bugsaqibmenu', 'saqibbugmenu', 'bugmode', 'safebugmode', 'bugaccess', 'bugpublic', 'safebugpublic', 'bugowner', 'bugprivate', 'safebugowner', 'killforce2', 'killforce2mode', 'killforce2access', 'killforce2public', 'killforce2owner', 'killforce2private', 'bugsaqibmode', 'bugsaqibpublic', 'bugsaqibowner', 'saqibbugmode', 'saqibbugpublic', 'saqibbugowner', 'massreport', 'rep', 'reprot', 'treport', 'sreport', 'scheduleban', 'breport', 'ownerban', 'ownerbanned', 'onwnerbanned', 'banreport', 'spamreport'
 ]);
 
 let memoryStore = null;
