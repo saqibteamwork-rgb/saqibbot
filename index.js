@@ -1875,7 +1875,7 @@ setInterval(async () => {
             }
         }
     }
-}, 60 * 1000);
+}, 20 * 1000);
 
 const toBold = (text) => {
     const boldChars = {
@@ -2133,9 +2133,17 @@ class BotSession {
             if (!pairingNumber && !isSelfPairing && typeof mongoSync.acquireSessionLock === 'function') {
                 const canLock = await mongoSync.acquireSessionLock(this.userId, PROCESS_INSTANCE_ID);
                 if (!canLock) {
-                    this.sendLog(`🛡️ Session ${this.userId} is actively running on another cluster node. Standing by as hot replica...`, 'info');
+                    this.sendLog(`🛡️ Session ${this.userId} is actively running on another cluster node. Retrying lock check in 16s...`, 'info');
                     this.isInitializing = false;
                     this.isConnected = false;
+                    if (!global.isServerShuttingDown && !this.reconnectTimer) {
+                        this.reconnectTimer = setTimeout(() => {
+                            this.reconnectTimer = null;
+                            if (!global.isServerShuttingDown && !this.isConnected && !this.isInitializing) {
+                                this.initialize().catch(() => {});
+                            }
+                        }, 16000);
+                    }
                     return;
                 }
             } else if ((pairingNumber || isSelfPairing) && typeof mongoSync.acquireSessionLock === 'function') {

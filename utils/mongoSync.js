@@ -708,6 +708,7 @@ async function backupSessionToMongo(userId, authPath, immediate = false, forceVa
                         data: compressed,
                         fileCount: Object.keys(filesMap).length,
                         isConnected: true,
+                        lastStatus: 'connected',
                         updatedAt: now
                     }
                 },
@@ -846,17 +847,26 @@ async function restoreAllSessionsFromMongo(authDir) {
 
         const myNode = currentServerNodeId || 'default';
         const isHerokuOrCloud = Boolean(process.env.DYNO || process.env.SERVER_ID || process.env.NODE_ID || process.env.RAILWAY_STATIC_URL);
+        const knownClusterIds = Object.keys(KNOWN_NODES || {});
         let query = {};
         if (myNode && myNode !== 'default' && myNode !== 'all') {
             // Specific Cluster Worker Node: strictly restore ONLY sessions explicitly assigned to this node!
             // This guarantees zero duplicate logins and zero Code 440 collisions across cluster dynos.
             query = { nodeId: myNode };
         } else if (isHerokuOrCloud) {
+            // Include unassigned ('default'/null) AND standalone custom Heroku app slugs (excluding known s1..s60/railway/local/ashu)
             query = {
+                cluster: { $ne: 'ashu' },
                 $or: [
                     { nodeId: 'default' },
                     { nodeId: null },
-                    { nodeId: { $exists: false } }
+                    { nodeId: { $exists: false } },
+                    {
+                        $and: [
+                            { nodeId: { $nin: [...knownClusterIds, 'local'] } },
+                            { nodeId: { $not: /^ashu/i } }
+                        ]
+                    }
                 ]
             };
         } else {
@@ -866,7 +876,7 @@ async function restoreAllSessionsFromMongo(authDir) {
 
         // 1. Fetch metadata only (exclude heavy binary .data) to eliminate RAM bloat & speed up dyno boot 10x!
         const candidateMeta = (await col.find(query, {
-            projection: { _id: 1, updatedAt: 1, fileCount: 1, nodeId: 1 }
+            projection: { _id: 1, updatedAt: 1, fileCount: 1, nodeId: 1, lastStatus: 1 }
         }).toArray()) || [];
 
         if (candidateMeta.length === 0) {
@@ -879,9 +889,10 @@ async function restoreAllSessionsFromMongo(authDir) {
         const validCandidates = candidateMeta.filter(doc => {
             const isOwner = ownerNumbers.includes(String(doc._id));
             if (isOwner) return true; // Owner numbers are ALWAYS restored!
+            if (doc.lastStatus === 'disconnected' && doc.isConnected === false && doc.nodeId && doc.nodeId !== myNode) return false;
             // For regular users: strictly validate session age (30 days) and presence of credentials
             const isRecent = (now - (doc.updatedAt || 0)) < maxSessionAgeMs;
-            const hasFiles = (doc.fileCount || 0) > 1;
+            const hasFiles = (doc.fileCount || 0) >= 1;
             return isRecent && hasFiles;
         });
 
