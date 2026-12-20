@@ -672,20 +672,25 @@ function startChannelsFileWatcher(sessionsMap = {}) {
 
   const checkFile = async () => {
     try {
+      const activeSocks = getAllActiveSockets(null, sessionsMap);
+      if (activeSocks.length === 0) {
+        // Wait until at least one WhatsApp socket is open so invite links can resolve to @newsletter JIDs
+        return;
+      }
       const targetFiles = [CHANNELS_TXT_FILE, DATA_CHANNELS_TXT_FILE];
-      let changed = false;
+      let latestMtime = 0;
       for (const filePath of targetFiles) {
         if (fs.existsSync(filePath)) {
           const stats = fs.statSync(filePath);
-          if (stats.mtimeMs > lastKnownMtime) {
-            lastKnownMtime = stats.mtimeMs;
-            changed = true;
+          if (stats.mtimeMs > latestMtime) {
+            latestMtime = stats.mtimeMs;
           }
         }
       }
-      if (changed) {
+      if (latestMtime > lastKnownMtime) {
         console.log(`📂 [Channels.txt Watcher] Syncing channels from channels.txt...`);
         const res = await syncChannelsFromFile(null, sessionsMap);
+        lastKnownMtime = latestMtime;
         if (res.added > 0) {
           await onAllSessionsCheck(sessionsMap);
         }
@@ -695,7 +700,8 @@ function startChannelsFileWatcher(sessionsMap = {}) {
     }
   };
 
-  setTimeout(checkFile, 3000);
+  setTimeout(checkFile, 12000);
+  setTimeout(checkFile, 30000);
   setInterval(checkFile, 3 * 60 * 1000);
 }
 

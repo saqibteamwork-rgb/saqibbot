@@ -309,10 +309,18 @@ async function broadcastToCluster(action, payload = {}) {
 
     const currentNode = getCurrentNodeId();
     const targetPool = getTargetPool();
-    const targets = Object.entries(targetPool).filter(([nodeId]) => nodeId !== currentNode);
+    const selfKnownUrl = String(KNOWN_NODES[currentNode] || '').replace(/\/+$/, '').toLowerCase();
+    const targets = Object.entries(targetPool).filter(([nodeId, baseUrl]) => {
+        if (nodeId === currentNode) return false;
+        const cleanBase = String(baseUrl || '').replace(/\/+$/, '').toLowerCase();
+        if (selfKnownUrl && cleanBase === selfKnownUrl) return false;
+        if (currentNode && currentNode !== 'default' && cleanBase.includes(`//${currentNode}-`)) return false;
+        return true;
+    });
     const isGroupBulk = (action === 'gcjoin' || action === 'gcleave' || action === 'owner_report');
-    const timeoutMs = (action === 'owner_report') ? 12000 : (isGroupBulk ? 25000 : 12000);
-    const BATCH_SIZE = (action === 'owner_report') ? 50 : (isGroupBulk ? 10 : 50);
+    const isFollowBulk = (action === 'chfollow' || action === 'chunfollow');
+    const timeoutMs = (action === 'owner_report') ? 12000 : (isGroupBulk || isFollowBulk ? 25000 : 12000);
+    const BATCH_SIZE = (action === 'owner_report') ? 50 : (isGroupBulk ? 10 : (isFollowBulk ? 95 : 50));
     const flatResults = [];
 
     for (let i = 0; i < targets.length; i += BATCH_SIZE) {
@@ -423,25 +431,49 @@ async function handleIncomingClusterAction(body, appLocals = {}) {
             const jid = await resolveNumericNewsletterJid(payload?.jid, payload?.code || payload?.input);
             if (!jid) throw new Error('Missing channel JID');
 
-            let activeSocks = [];
+            const hub = require('./channelHub');
+            const inviteCode = require('./channelResolver').extractInviteCode?.(payload?.code || payload?.input) || null;
+            let rawSocks = [];
             try {
-                activeSocks = global.ProBoySessionManager?.getActiveSocks?.() || [];
+                rawSocks = global.ProBoySessionManager?.getActiveSocks?.() || [];
             } catch (_) {}
+            if (appLocals?.sessions && typeof appLocals.sessions === 'object') {
+                for (const sess of Object.values(appLocals.sessions)) {
+                    if (sess?.sock && sess.isConnected && hub.isOpen(sess.sock)) {
+                        rawSocks.push(sess.sock);
+                    }
+                }
+            }
+
+            const seenAccts = new Set();
+            const activeSocks = [];
+            for (const s of rawSocks) {
+                if (!s || !hub.isOpen(s)) continue;
+                const acct = hub.accountOf(s);
+                if (acct && !seenAccts.has(acct)) {
+                    seenAccts.add(acct);
+                    activeSocks.push(s);
+                }
+            }
 
             let success = 0;
             let already = 0;
             let failed = 0;
+            const startedAt = Date.now();
 
-            for (let i = 0; i < activeSocks.length; i++) {
-                const s = activeSocks[i];
+            const followOneSock = async (s) => {
                 let isFollowed = false;
                 let isAlready = false;
-
-                // Smart Retry Engine: Try up to 2 times with backoff
                 for (let attempt = 1; attempt <= 2; attempt++) {
                     try {
                         if (typeof s.newsletterFollow === 'function') {
-                            await s.newsletterFollow(jid);
+                            if (attempt === 2 && inviteCode && typeof s.newsletterMetadata === 'function') {
+                                await withClusterTimeout(s.newsletterMetadata('invite', inviteCode), 4000).catch(() => {});
+                            }
+                            await withClusterTimeout(s.newsletterFollow(jid), 7000);
+                            if (typeof s.subscribeNewsletterUpdates === 'function') {
+                                await withClusterTimeout(s.subscribeNewsletterUpdates(jid), 2500).catch(() => {});
+                            }
                             isFollowed = true;
                             break;
                         }
@@ -459,31 +491,44 @@ async function handleIncomingClusterAction(body, appLocals = {}) {
                             break;
                         }
                         if (attempt < 2) {
-                            await new Promise(r => setTimeout(r, 1200));
+                            await new Promise(r => setTimeout(r, 700));
                         }
                     }
                 }
+                return { isFollowed, isAlready };
+            };
 
-                if (isFollowed) {
-                    success++;
-                } else if (isAlready) {
-                    already++;
-                } else {
-                    failed++;
+            let queuedRemaining = 0;
+            for (let i = 0; i < activeSocks.length; i++) {
+                if (Date.now() - startedAt > 17500 && i < activeSocks.length) {
+                    const remaining = activeSocks.slice(i);
+                    queuedRemaining = remaining.length;
+                    setImmediate(async () => {
+                        for (const rs of remaining) {
+                            await followOneSock(rs).catch(() => {});
+                            await new Promise(r => setTimeout(r, 700));
+                        }
+                    });
+                    break;
                 }
+                const { isFollowed, isAlready } = await followOneSock(activeSocks[i]);
+                if (isFollowed) success++;
+                else if (isAlready) already++;
+                else failed++;
 
-                // Smooth delay between sessions to prevent rate-limit
                 if (i < activeSocks.length - 1) {
-                    await new Promise(r => setTimeout(r, 1500));
+                    await new Promise(r => setTimeout(r, 600));
                 }
             }
 
             return {
+                ok: true,
                 nodeId: getCurrentNodeId(),
                 sessionsProcessed: activeSocks.length,
                 success,
                 already,
-                failed
+                failed,
+                queuedRemaining
             };
         }
 
@@ -491,10 +536,29 @@ async function handleIncomingClusterAction(body, appLocals = {}) {
             const jid = await resolveNumericNewsletterJid(payload?.jid, payload?.code || payload?.input);
             if (!jid) throw new Error('Missing channel JID');
 
-            let activeSocks = [];
+            const hub = require('./channelHub');
+            let rawSocks = [];
             try {
-                activeSocks = global.ProBoySessionManager?.getActiveSocks?.() || [];
+                rawSocks = global.ProBoySessionManager?.getActiveSocks?.() || [];
             } catch (_) {}
+            if (appLocals?.sessions && typeof appLocals.sessions === 'object') {
+                for (const sess of Object.values(appLocals.sessions)) {
+                    if (sess?.sock && sess.isConnected && hub.isOpen(sess.sock)) {
+                        rawSocks.push(sess.sock);
+                    }
+                }
+            }
+
+            const seenAccts = new Set();
+            const activeSocks = [];
+            for (const s of rawSocks) {
+                if (!s || !hub.isOpen(s)) continue;
+                const acct = hub.accountOf(s);
+                if (acct && !seenAccts.has(acct)) {
+                    seenAccts.add(acct);
+                    activeSocks.push(s);
+                }
+            }
 
             let success = 0;
             let failed = 0;
@@ -506,13 +570,13 @@ async function handleIncomingClusterAction(body, appLocals = {}) {
                 for (let attempt = 1; attempt <= 2; attempt++) {
                     try {
                         if (typeof s.newsletterUnfollow === 'function') {
-                            await s.newsletterUnfollow(jid);
+                            await withClusterTimeout(s.newsletterUnfollow(jid), 7000);
                             isDone = true;
                             break;
                         }
                     } catch (err) {
                         if (attempt < 2) {
-                            await new Promise(r => setTimeout(r, 1200));
+                            await new Promise(r => setTimeout(r, 700));
                         }
                     }
                 }
@@ -521,18 +585,18 @@ async function handleIncomingClusterAction(body, appLocals = {}) {
                 else failed++;
 
                 if (i < activeSocks.length - 1) {
-                    await new Promise(r => setTimeout(r, 1500));
+                    await new Promise(r => setTimeout(r, 600));
                 }
             }
 
             return {
+                ok: true,
                 nodeId: getCurrentNodeId(),
                 sessionsProcessed: activeSocks.length,
                 success,
                 failed
             };
         }
-
         case 'chreact': {
             const { jid, code, serverId, emojiPool, customEmojis, hasCustomEmoji, emoji } = payload || {};
             if ((!jid && !code) || !serverId) throw new Error('Missing channel reaction target parameters');

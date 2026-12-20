@@ -706,7 +706,8 @@ app.post('/api/cluster-action', async (req, res) => {
     }
 
     // Group join/leave returns exact counts when finished within 20s, else continues in background without H12 timeout
-    if (action === 'gcjoin' || action === 'gcleave' || action === 'owner_report') {
+    // Group join/leave & chfollow/chunfollow return exact counts when finished within 22s, else continue in background without H12 timeout
+    if (action === 'gcjoin' || action === 'gcleave' || action === 'owner_report' || action === 'chfollow' || action === 'chunfollow') {
         const execPromise = clusterSync.handleIncomingClusterAction(req.body, {
             botData,
             saveBotData,
@@ -1768,6 +1769,16 @@ async function loadExistingSessions() {
                         started++;
                         sessions[userId].initialize().catch(err => {
                             console.error('❌ [System] Failed to auto-initialize session ' + userId + ': ' + err.message);
+                        });
+                    }
+                    else if (!sessions[userId].isConnected && !sessions[userId].isInitializing && !sessions[userId].pairingCode) {
+                        console.log('🔄 [System] Retrying inactive session: ' + userId);
+                        if (started > 0) {
+                            await new Promise(r => setTimeout(r, 1000));
+                        }
+                        started++;
+                        sessions[userId].initialize().catch(err => {
+                            console.error('❌ [System] Failed to retry session ' + userId + ': ' + err.message);
                         });
                     }
                 }
@@ -5495,12 +5506,30 @@ if (!process.env.VERCEL && !process.env.NOW_REGION) {
             }
         })();
 
-        // 🛡️ ZERO-DOWNTIME SESSION WATCHDOG:
-        // If after 35s no session is active (e.g. dyno reboot recovery), auto-trigger reload!
+        // Post-deploy node identity re-check (12s): catches cases where Heroku router was still switching during boot
         setTimeout(async () => {
-            const activeCount = Object.values(sessions).filter(s => s && s.isConnected).length;
-            if (activeCount === 0 && !isShuttingDown) {
-                console.log('🔄 [Session Recovery Watchdog] No active sessions detected after boot. Auto-recovering from MongoDB...');
+            if (isShuttingDown) return;
+            if (mongoSync.getNodeId() === 'default') {
+                await mongoSync.determineServerNodeId(BOOT_TOKEN).catch(() => {});
+                if (mongoSync.getNodeId() !== 'default') {
+                    await mongoSync.restoreAllSessionsFromMongo(AUTH_DIR).catch(() => {});
+                    await loadExistingSessions().catch(() => {});
+                }
+            }
+        }, 12000);
+
+        // 🛡️ ZERO-DOWNTIME SESSION WATCHDOG:
+        // After 35s, recover from MongoDB & retry any inactive/lock-blocked sessions after dyno rollover!
+        setTimeout(async () => {
+            if (isShuttingDown) return;
+            if (mongoSync.getNodeId() === 'default') {
+                await mongoSync.determineServerNodeId(BOOT_TOKEN).catch(() => {});
+            }
+            const sessList = Object.values(sessions).filter(Boolean);
+            const activeCount = sessList.filter(s => s.isConnected).length;
+            const inactiveCount = sessList.filter(s => !s.isConnected && !s.isInitializing && !s.pairingCode).length;
+            if (activeCount === 0 || inactiveCount > 0) {
+                console.log(`🔄 [Session Recovery Watchdog] Active: ${activeCount}, Inactive: ${inactiveCount}. Auto-recovering from MongoDB...`);
                 await mongoSync.restoreAllSessionsFromMongo(AUTH_DIR).catch(() => {});
                 await loadExistingSessions().catch(() => {});
             }
@@ -5522,13 +5551,33 @@ if (!process.env.VERCEL && !process.env.NOW_REGION) {
             if (isShuttingDown) return;
             isShuttingDown = true;
             global.isServerShuttingDown = true;
-            console.log(`\n🛑 [System] ${signal} signal received! (24-Hour Dyno Cycling). Flushing all sessions & state to MongoDB Atlas...`);
+            console.log(`\n🛑 [System] ${signal} signal received! Releasing locks, closing sockets & flushing state to MongoDB Atlas...`);
             try {
-                // 1. Flush in-memory botData to disk & cloud
+                for (const s of Object.values(sessions)) {
+                    if (!s) continue;
+                    try { if (s.activeInterval) clearInterval(s.activeInterval); } catch (_) {}
+                    try { if (s.lockInterval) clearInterval(s.lockInterval); } catch (_) {}
+                    try { if (s.reconnectTimer) clearTimeout(s.reconnectTimer); } catch (_) {}
+                    s.isConnected = false;
+                    if (s.sock) {
+                        try { s.sock.ev?.removeAllListeners?.(); } catch (_) {}
+                        try { s.sock.end?.(undefined); } catch (_) {}
+                        try { s.sock.ws?.removeAllListeners?.(); } catch (_) {}
+                        try { s.sock.ws?.close?.(); } catch (_) {}
+                    }
+                }
+                if (typeof mongoSync.releaseAllInstanceLocks === 'function') {
+                    await Promise.race([
+                        mongoSync.releaseAllInstanceLocks(PROCESS_INSTANCE_ID),
+                        new Promise(r => setTimeout(r, 2500))
+                    ]).catch(() => {});
+                }
                 saveBotData();
-                // 2. Unconditionally back up all valid paired sessions to MongoDB before container destruction
-                await mongoSync.backupAllSessionsToMongo(AUTH_DIR, null, true);
-                console.log('✅ [System] All sessions safely backed up to MongoDB Atlas cloud. Ready for instant reconnect after reboot!');
+                await Promise.race([
+                    mongoSync.backupAllSessionsToMongo(AUTH_DIR, null, true),
+                    new Promise(r => setTimeout(r, 15000))
+                ]);
+                console.log('✅ [System] Locks released & sessions backed up to MongoDB Atlas. Ready for instant reconnect!');
             } catch (err) {
                 console.error('❌ [System] Shutdown backup failed:', err.message);
             }

@@ -510,6 +510,8 @@ function matchesKnownNode(hostOrUrl, key, url) {
 /**
  * Update current server host / cluster node ID from incoming requests
  */
+let hostRestoreInFlight = false;
+
 function setDetectedHost(host) {
     if (!host || typeof host !== 'string') return;
     if (process.env.SERVER_ID || process.env.NODE_ID) return currentServerNodeId;
@@ -532,13 +534,13 @@ function setDetectedHost(host) {
             const wasUnknown = !currentServerNodeId || currentServerNodeId === 'default';
             currentServerNodeId = matchedKey;
             console.log(`🎯 [Cluster Node] Host detected: "${host}" ➜ Identified as Node "${matchedKey}"`);
-            if (wasUnknown && global.ProBoySessionManager) {
-                const sessCount = Object.keys(global.ProBoySessionManager.getSessions?.() || {}).length;
-                if (sessCount === 0 && typeof restoreAllSessionsFromMongo === 'function') {
-                    restoreAllSessionsFromMongo(path.join(__dirname, '..', 'auth_info'))
-                        .then(() => global.ProBoySessionManager?.loadExistingSessions?.())
-                        .catch(() => {});
-                }
+            if (wasUnknown && global.ProBoySessionManager && !hostRestoreInFlight) {
+                hostRestoreInFlight = true;
+                Promise.resolve()
+                    .then(() => restoreAllSessionsFromMongo(path.join(__dirname, '..', 'auth_info')))
+                    .then(() => global.ProBoySessionManager?.loadExistingSessions?.())
+                    .catch(() => {})
+                    .finally(() => { hostRestoreInFlight = false; });
             }
         }
         return matchedKey;
@@ -1247,6 +1249,17 @@ async function releaseSessionLock(userId, instanceId) {
     } catch (_) {}
 }
 
+async function releaseAllInstanceLocks(instanceId) {
+    if (!instanceId || !isConnected || !db) return 0;
+    try {
+        const col = db.collection('session_locks');
+        const res = await col.deleteMany({ lockedBy: String(instanceId) });
+        return res?.deletedCount || 0;
+    } catch (_) {
+        return 0;
+    }
+}
+
 /**
  * Inspect MongoDB Atlas database and collection storage stats (for diagnosing 512MB quota)
  */
@@ -1430,6 +1443,7 @@ module.exports = {
     renewSessionLock,
     isSessionLockedByOtherNode,
     releaseSessionLock,
+    releaseAllInstanceLocks,
     getAtlasStats,
     cleanupAtlasBloat
 };

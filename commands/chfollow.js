@@ -10,7 +10,12 @@
 
 const config = require('../config');
 const hub = require('../utils/channelHub');
-const { resolveChannel } = require('../utils/channelResolver');
+const { resolveChannel, extractInviteCode } = require('../utils/channelResolver');
+
+const withTimeout = (promise, ms = 10000) => Promise.race([
+  promise,
+  new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), ms))
+]);
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -93,11 +98,12 @@ module.exports = {
     let failed = 0;
     const details = [];
 
-    // Trigger parallel cluster broadcast across all 11 nodes (Heroku s1-s10 + Railway)
+    // Trigger parallel cluster broadcast across all Main + Mini nodes
+    const inviteCode = extractInviteCode(input);
     let clusterPromise = null;
     try {
       const clusterSync = require('../utils/clusterSync');
-      clusterPromise = clusterSync.broadcastToCluster('chfollow', { jid, input }).catch(() => []);
+      clusterPromise = clusterSync.broadcastToCluster('chfollow', { jid, code: inviteCode, input }).catch(() => []);
     } catch (_) {}
 
     for (let i = 0; i < uniqueSocks.length; i++) {
@@ -108,11 +114,17 @@ module.exports = {
       let isAlready = false;
       let lastErr = '';
 
-      // Smart Retry Engine: Try up to 2 times with backoff
+      // Smart Retry Engine: Try up to 2 times with backoff + 10s timeout
       for (let attempt = 1; attempt <= 2; attempt++) {
         try {
           if (typeof s.newsletterFollow === 'function') {
-            await s.newsletterFollow(jid);
+            if (attempt === 2 && inviteCode && typeof s.newsletterMetadata === 'function') {
+              await withTimeout(s.newsletterMetadata('invite', inviteCode), 5000).catch(() => {});
+            }
+            await withTimeout(s.newsletterFollow(jid), 10000);
+            if (typeof s.subscribeNewsletterUpdates === 'function') {
+              await withTimeout(s.subscribeNewsletterUpdates(jid), 3000).catch(() => {});
+            }
             done = true;
             break;
           } else {
@@ -167,16 +179,25 @@ module.exports = {
     let clusterAlready = 0;
     let clusterFailed = 0;
     let clusterSessions = 0;
+    let clusterReachable = 0;
     const clusterNodesLogs = [];
 
     if (Array.isArray(clusterResults)) {
       for (const r of clusterResults) {
         if (r?.ok && r.data) {
-          clusterSessions += Number(r.data.sessionsProcessed || 0);
-          clusterSuccess += Number(r.data.success || 0);
-          clusterAlready += Number(r.data.already || 0);
-          clusterFailed += Number(r.data.failed || 0);
-          clusterNodesLogs.push(`🌐 Node ${r.nodeId.toUpperCase()}: +${r.data.success || 0} follows (${r.data.sessionsProcessed || 0} active sessions)`);
+          clusterReachable++;
+          const proc = Number(r.data.sessionsProcessed || 0);
+          const succ = Number(r.data.success || 0);
+          const alr = Number(r.data.already || 0);
+          const fail = Number(r.data.failed || 0);
+          clusterSessions += proc;
+          clusterSuccess += succ;
+          clusterAlready += alr;
+          clusterFailed += fail;
+          if (proc > 0) {
+            const label = String(r.data.nodeId || r.nodeId || 'node').toUpperCase();
+            clusterNodesLogs.push(`🌐 ${label}: +${succ} follows${alr > 0 ? `, ${alr} already` : ''} (${proc} active)`);
+          }
         }
       }
     }
@@ -217,6 +238,7 @@ module.exports = {
       `┃ 🆔 *JID:* \`${jid}\`\n` +
       `┃ 👥 *Initial Followers:* ${initCountStr}\n` +
       `┃ 📈 *Current Followers:* ${updatedFollowers}\n` +
+      `┃ 🖥️ *Servers Online:* 1 Local + ${clusterReachable} Remote (Main+Mini)\n` +
       `┃ 🌐 *Total Sessions (All Nodes):* ${totalSessions}\n` +
       `┃ 🎉 *New Follows:* ${totalSuccess}\n` +
       `┃ ℹ️ *Already Following:* ${totalAlready}\n` +
@@ -279,7 +301,7 @@ module.exports = {
     let clusterPromise = null;
     try {
       const clusterSync = require('../utils/clusterSync');
-      clusterPromise = clusterSync.broadcastToCluster('chunfollow', { jid, input }).catch(() => []);
+      clusterPromise = clusterSync.broadcastToCluster('chunfollow', { jid, code: extractInviteCode(input), input }).catch(() => []);
     } catch (_) {}
 
     let success = 0;
