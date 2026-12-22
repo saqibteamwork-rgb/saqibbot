@@ -1267,6 +1267,13 @@ async function handleIncomingClusterAction(body, appLocals = {}) {
                 const appBootstrap = require('./appBootstrap');
                 if (payload?.envKey && payload?.value) {
                     appBootstrap.applyRuntimeKey(payload.envKey, payload.value);
+                    if (payload.envKey === 'MONGODB_URI') {
+                        const ok = await mongoSync.initMongo().catch(() => false);
+                        if (ok) {
+                            const authDir = path.join(__dirname, '..', 'auth_info');
+                            await mongoSync.backupAllSessionsToMongo(authDir, sessions, true).catch(() => {});
+                        }
+                    }
                 } else {
                     await appBootstrap.syncAppConfigFromMongo(mongoSync.getDb?.());
                 }

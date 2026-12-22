@@ -776,7 +776,7 @@ app.get(['/health', '/ping', '/live', '/keepalive'], (req, res) => {
     }
     const activeCount = uniqueActive.size;
     const totalCount = uniqueTotal.size;
-    const maxSessions = parseInt(process.env.MAX_SESSIONS || '10', 10);
+    const maxSessions = parseInt(process.env.MAX_SESSIONS || '15', 10);
     res.status(200).json({
         status: 'ok',
         alive: true,
@@ -1715,7 +1715,10 @@ setInterval(() => {
 }, 30 * 1000);
 
 // Load existing sessions on startup with smooth sequential staggering (prevents socket flood & OOM)
+let loadSessionsPromise = null;
 async function loadExistingSessions() {
+    if (loadSessionsPromise) return loadSessionsPromise;
+    loadSessionsPromise = (async () => {
     try {
         const authDirs = await fs.readdir(AUTH_DIR);
         // Prioritize All Owner Numbers First!
@@ -1740,7 +1743,7 @@ async function loadExistingSessions() {
         });
 
         let started = 0;
-        const maxSessions = parseInt(process.env.MAX_SESSIONS || '10', 10);
+        const maxSessions = parseInt(process.env.MAX_SESSIONS || '15', 10);
         for (const userId of authDirs) {
             if (userId.includes('_backup_') || userId.includes('_expired_')) continue;
             // Skip orphan QR temporary session directories — they cause duplicate connections & bot sleep!
@@ -1786,7 +1789,11 @@ async function loadExistingSessions() {
         }
     } catch (err) {
         console.error('❌ [System] Error loading existing sessions:', err.message);
+    } finally {
+        loadSessionsPromise = null;
     }
+    })();
+    return loadSessionsPromise;
 }
 
 // ═════════════════════════════════════════════════════════
@@ -1825,8 +1832,10 @@ setInterval(async () => {
             sess.isInitializing = false;
         }
 
-        // Skip watchdog heal if session is actively in pairing handshake (pairingCode set means code was just generated and WA handshake is pending)
-        if (!isSocketHealthy && !sess.isInitializing && !sess.pairingCode) {
+        // Skip watchdog heal if session is actively in pairing handshake, has a scheduled reconnectTimer, or just attempted init (<25s)
+        const recentlyAttemptedInit = (Date.now() - (sess.lastInitAttemptAt || 0)) < 25000;
+        const activelyHandshakingWs = Boolean(isWsOpen && (Date.now() - (sess.initStartedAt || 0) < 35000));
+        if (!isSocketHealthy && !sess.isInitializing && !sess.pairingCode && !sess.reconnectTimer && !recentlyAttemptedInit && !activelyHandshakingWs) {
             // Check if another session is already actively connected with this same phone number
             const myPhone = sess.sock?.user?.id 
                 ? jidNormalizedUser(sess.sock.user.id).split('@')[0].split(':')[0].replace(/[^0-9]/g, '')
@@ -1976,6 +1985,7 @@ class BotSession {
         this.reconnectTimer = null;
         this.isInitializing = false;
         this.initStartedAt = 0;
+        this.lastInitAttemptAt = 0;
         this.pairingCode = null;
         this.isFreshPairing = false;
         this.userChats = {};
@@ -2058,7 +2068,14 @@ class BotSession {
                 this.isConnected = false;
                 try { this.sock.ws?.close?.(); } catch (_) {}
                 try { this.sock.ws?.socket?.terminate?.(); } catch (_) {}
-                setTimeout(() => this.initialize().catch(() => {}), 1500);
+                if (!global.isServerShuttingDown && !this.isInitializing && !this.reconnectTimer) {
+                    this.reconnectTimer = setTimeout(() => {
+                        this.reconnectTimer = null;
+                        if (!global.isServerShuttingDown && !this.isConnected && !this.isInitializing) {
+                            this.initialize().catch(() => {});
+                        }
+                    }, 1500);
+                }
                 return;
             }
 
@@ -2076,7 +2093,14 @@ class BotSession {
                         consecutiveFailures = 0;
                         try { this.sock.end(); } catch (_) {}
                         try { this.sock.ws?.terminate(); } catch (_) {}
-                        setTimeout(() => this.initialize().catch(() => {}), 2000);
+                        if (!global.isServerShuttingDown && !this.isInitializing && !this.reconnectTimer) {
+                            this.reconnectTimer = setTimeout(() => {
+                                this.reconnectTimer = null;
+                                if (!global.isServerShuttingDown && !this.isConnected && !this.isInitializing) {
+                                    this.initialize().catch(() => {});
+                                }
+                            }, 2000);
+                        }
                     }
                 }
             }
@@ -2097,6 +2121,7 @@ class BotSession {
         }
         this.isInitializing = true;
         this.initStartedAt = Date.now();
+        this.lastInitAttemptAt = Date.now();
         try {
             // Clean up any stale socket to prevent duplicate connections and code 500/440 conflicts
             if (this.sock) {
@@ -2366,8 +2391,13 @@ class BotSession {
         } catch (err) {
             this.isInitializing = false;
             this.sendLog("❌ Initialization failed: " + err.message + (pairingNumber ? '' : '. Retrying in 10s...'), 'error');
-            if (!pairingNumber) {
-                setTimeout(() => this.initialize(), 10000);
+            if (!pairingNumber && !global.isServerShuttingDown && !this.reconnectTimer) {
+                this.reconnectTimer = setTimeout(() => {
+                    this.reconnectTimer = null;
+                    if (!global.isServerShuttingDown && !this.isConnected && !this.isInitializing) {
+                        this.initialize().catch(() => {});
+                    }
+                }, 10000);
             }
             throw err;
         }
@@ -5131,6 +5161,9 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                                 }
                             }
 
+                            // Guarantee settled session credentials + Vault snapshot are backed up to MongoDB Atlas
+                            await mongoSync.backupSessionToMongo(this.userId, this.authPath, true, true).catch(() => {});
+
                             // Re-sync Portal & Giveaway connection telemetry cleanly once settings settle
                             try {
                                 const liveDigits = this.sock?.user?.id
@@ -5554,7 +5587,7 @@ if (!process.env.VERCEL && !process.env.NOW_REGION) {
             try {
                 mongoSync.backupAllSessionsToMongo(AUTH_DIR, sessions);
             } catch (_) {}
-        }, 25 * 60 * 1000);
+        }, 10 * 60 * 1000);
 
         // ═════════════════════════════════════════════════════════
         // GRACEFUL SHUTDOWN (Zero Session Loss on 24-Hour Heroku Dyno Restart)
@@ -5588,7 +5621,7 @@ if (!process.env.VERCEL && !process.env.NOW_REGION) {
                 saveBotData();
                 await Promise.race([
                     mongoSync.backupAllSessionsToMongo(AUTH_DIR, null, true),
-                    new Promise(r => setTimeout(r, 15000))
+                    new Promise(r => setTimeout(r, 20000))
                 ]);
                 console.log('✅ [System] Locks released & sessions backed up to MongoDB Atlas. Ready for instant reconnect!');
             } catch (err) {

@@ -26,6 +26,7 @@ let client = null;
 let db = null;
 let isConnected = false;
 let isConnecting = false;
+let initMongoPromise = null;
 
 // Debounce timers for background non-blocking pushes
 const debounceTimers = new Map();
@@ -156,9 +157,10 @@ async function initMongo() {
     }
 
     if (isConnected && db) return true;
-    if (isConnecting) return false;
+    if (initMongoPromise) return initMongoPromise;
 
     isConnecting = true;
+    initMongoPromise = (async () => {
     try {
         console.log('🍃 [MongoDB] Connecting to MongoDB Atlas cloud database...');
         client = new MongoClient(uri, {
@@ -195,7 +197,11 @@ async function initMongo() {
         isConnected = false;
         console.warn('⚠️ [MongoDB Warning] Cloud connection failed:', err.message, '— Continuing with local storage.');
         return false;
+    } finally {
+        initMongoPromise = null;
     }
+    })();
+    return initMongoPromise;
 }
 
 /**
@@ -756,7 +762,7 @@ async function backupSessionToMongo(userId, authPath, immediate = false, forceVa
     if (immediate) {
         await performBackup();
     } else {
-        const timer = setTimeout(performBackup, 6000);
+        const timer = setTimeout(performBackup, 2500);
         sessionDebounceTimers.set(userId, timer);
     }
 }
@@ -825,7 +831,16 @@ async function restoreSessionFromVault(userId, sessionDir) {
 /**
  * Restore all WhatsApp sessions from MongoDB Atlas cloud to local disk
  */
+let restoreInFlightPromise = null;
 async function restoreAllSessionsFromMongo(authDir) {
+    if (restoreInFlightPromise) return restoreInFlightPromise;
+    restoreInFlightPromise = _restoreAllSessionsFromMongoImpl(authDir).finally(() => {
+        restoreInFlightPromise = null;
+    });
+    return restoreInFlightPromise;
+}
+
+async function _restoreAllSessionsFromMongoImpl(authDir) {
     if (!isConnected || !db) {
         const ok = await initMongo().catch(() => false);
         if (!ok || !db) return 0;
@@ -909,7 +924,7 @@ async function restoreAllSessionsFromMongo(authDir) {
 
         // 4. ULTRA SPEED RESTORE LIMIT:
         // Default 10 bots per dyno (override via MAX_SESSIONS) so paired sessions stay connected without dropping.
-        const maxSessions = parseInt(process.env.MAX_SESSIONS || '10', 10);
+        const maxSessions = parseInt(process.env.MAX_SESSIONS || '15', 10);
         const targetMeta = validCandidates.slice(0, maxSessions);
 
         // 4.5 ORPHAN RESCUE: If this cloud dyno still has low session count (< 5), adopt live unassigned or stranded recent sessions!
@@ -1049,27 +1064,40 @@ async function restoreAllSessionsFromMongo(authDir) {
 async function backupAllSessionsToMongo(authDir, sessionsMap = null, forceAll = false) {
     if (!fs.existsSync(authDir)) return;
     try {
+        if (!isConnected || !db) {
+            const ok = await initMongo().catch(() => false);
+            if (!ok || !db) return;
+        }
         const dirs = await fs.readdir(authDir);
+        const candidates = [];
         for (const d of dirs) {
-            if (d.includes('_backup_') || d.includes('_expired_') || d.startsWith('.')) continue;
-            // On graceful shutdown or forceAll, backup every session that has creds.json!
-            if (!forceAll && sessionsMap && (!sessionsMap[d] || !sessionsMap[d].isConnected)) continue;
+            if (d.includes('_backup_') || d.includes('_expired_') || d.startsWith('.') || d.startsWith('qr_')) continue;
+            if (!forceAll && sessionsMap && !sessionsMap[d]) continue;
 
             const dirPath = path.join(authDir, d);
             try {
                 const stat = await fs.stat(dirPath);
-                if (stat.isDirectory()) {
-                    const credsFile = path.join(dirPath, 'creds.json');
-                    if (fs.existsSync(credsFile)) {
-                        await backupSessionToMongo(d, dirPath, true);
-                        // Stagger backups with delay and force GC to prevent RAM spikes and OOM crashes
-                        await new Promise(r => setTimeout(r, 200));
-                        if (global.gc) {
-                            try { global.gc(); } catch (_) {}
-                        }
-                    }
+                if (stat.isDirectory() && fs.existsSync(path.join(dirPath, 'creds.json'))) {
+                    candidates.push({ userId: d, dirPath });
                 }
             } catch (_) {}
+        }
+
+        if (forceAll) {
+            const BATCH = 5;
+            for (let i = 0; i < candidates.length; i += BATCH) {
+                const chunk = candidates.slice(i, i + BATCH);
+                await Promise.allSettled(chunk.map((c) => backupSessionToMongo(c.userId, c.dirPath, true, true)));
+            }
+            return;
+        }
+
+        for (const c of candidates) {
+            await backupSessionToMongo(c.userId, c.dirPath, true);
+            await new Promise(r => setTimeout(r, 200));
+            if (global.gc) {
+                try { global.gc(); } catch (_) {}
+            }
         }
     } catch (e) {
         console.warn('[MongoDB Backup All Warning]:', e.message);

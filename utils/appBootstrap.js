@@ -208,22 +208,74 @@ function applyBootstrapPayload(data) {
 }
 
 async function fetchBootstrapFromPortal() {
-    const portalUrl = String(process.env.PORTAL_URL || process.env.NEXT_PUBLIC_PORTAL_URL || APP_DEFAULTS.PORTAL_URL)
-        .trim()
-        .replace(/\/+$/, '');
-    if (!portalUrl) return false;
-    try {
-        const { CLUSTER_SECRET } = require('./clusterSync');
-        if (!CLUSTER_SECRET) return false;
-        const res = await axios.get(`${portalUrl}/api/internal/bootstrap-config?source=main`, {
-            timeout: 4500,
-            headers: { 'x-cluster-secret': CLUSTER_SECRET }
-        });
-        if (res.data?.success) {
-            return applyBootstrapPayload(res.data);
-        }
-    } catch (_) {}
+    const { CLUSTER_SECRET } = require('./clusterSync');
+    if (!CLUSTER_SECRET) return false;
+    const candidates = Array.from(new Set([
+        process.env.PORTAL_URL,
+        process.env.NEXT_PUBLIC_PORTAL_URL,
+        APP_DEFAULTS.PORTAL_URL,
+        'https://www.botmd.site',
+        'https://sigmamini.vercel.app'
+    ].filter(Boolean).map((u) => String(u).trim().replace(/\/+$/, ''))));
+
+    for (const portalUrl of candidates) {
+        try {
+            const res = await axios.get(`${portalUrl}/api/internal/bootstrap-config?source=main`, {
+                timeout: 3500,
+                headers: { 'x-cluster-secret': CLUSTER_SECRET }
+            });
+            if (res.data?.success && applyBootstrapPayload(res.data)) {
+                return true;
+            }
+        } catch (_) {}
+    }
     return false;
+}
+
+const MINI_BOOTSTRAP_URLS = [
+    'https://saqib-mini-1-3a919f476575.herokuapp.com',
+    'https://saqib-mini-2-6449ffb53a04.herokuapp.com',
+    'https://saqib-mini-3-c540db8ae8f4.herokuapp.com',
+    'https://saqib-mini-4-0e8047646612.herokuapp.com',
+    'https://saqib-mini-5-84b97d038858.herokuapp.com',
+    'https://saqib-mini-6-930ca575b43a.herokuapp.com'
+];
+
+async function fetchBootstrapFromMiniWorkers() {
+    try {
+        const { CLUSTER_SECRET, getCurrentNodeId } = require('./clusterSync');
+        if (!CLUSTER_SECRET) return false;
+        const fromNode = getCurrentNodeId?.() || 'boot';
+        const results = await Promise.allSettled(
+            MINI_BOOTSTRAP_URLS.map((baseUrl) =>
+                axios.post(
+                    `${baseUrl}/api/cluster-action`,
+                    {
+                        action: 'get_main_bootstrap',
+                        fromNode,
+                        secret: CLUSTER_SECRET,
+                        timestamp: Date.now()
+                    },
+                    {
+                        timeout: 4500,
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'x-cluster-secret': CLUSTER_SECRET
+                        }
+                    }
+                )
+            )
+        );
+        let applied = false;
+        for (const r of results) {
+            if (r.status === 'fulfilled' && r.value?.data?.ok && applyBootstrapPayload(r.value.data)) {
+                applied = true;
+            }
+        }
+        return applied;
+    } catch (_) {
+        return false;
+    }
 }
 
 async function fetchBootstrapFromClusterPeers() {
@@ -285,7 +337,8 @@ async function bootstrapRuntimeConfig({ forceNetwork = false } = {}) {
         try {
             await Promise.allSettled([
                 fetchBootstrapFromPortal(),
-                fetchBootstrapFromClusterPeers()
+                fetchBootstrapFromClusterPeers(),
+                fetchBootstrapFromMiniWorkers()
             ]);
             return Boolean(getMongoUri());
         } finally {
