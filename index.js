@@ -270,6 +270,7 @@ const {
     sendGamesHubMenu,
     handleActiveGameMessage
 } = require('./commands/games');
+const htmlGames = require('./commands/htmlGames');
 
 // Newly integrated modules from D:\PDF-Base-main (1)
 const { lottieCommand } = require('./commands/lottie');
@@ -3631,8 +3632,19 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                                         case 'bubblepop': case 'bubble': case 'shooter': case 'bubbleshooter':
                                             await sendBubblePopCard(this.sock, from, msg);
                                             break;
-                                        case 'games': case 'game': case 'gameshub':
-                                            await sendGamesHubMenu(this.sock, from, msg);
+                                        case '2048': case 'puzzle2048': case 'g2048': case 'neon2048':
+                                        case 'snake': case 'snakegame':
+                                        case 'mines': case 'minesweeper': case 'mine':
+                                        case 'memmatch': case 'cardmatch': case 'flipcard': case 'flipmatch':
+                                        case 'bricks': case 'brickbreaker': case 'breakout': case 'arkanoid':
+                                        case 'flappy': case 'flappybird': case 'flap':
+                                            await htmlGames.launchInlineGame(this.sock, from, msg, commandName, 'MR SAQIB MD');
+                                            break;
+                                        case 'portfolio': case 'mrsaqib': case 'mrsaqib242': case 'saqib242': case 'cv': case 'aboutme':
+                                            await htmlGames.launchPortfolio(this.sock, from, msg, 'MR SAQIB MD');
+                                            break;
+                                        case 'games': case 'game': case 'gameshub': case 'arcade':
+                                            await sendGamesHubMenu(this.sock, from, msg, args);
                                             break;
                                         case 'pair': case 'pairing': case 'code': case 'pairbot': case 'linkbot': case 'codepair':
                                             await commands.pair(this.sock, from, msg, args, isOwner, isAdmin, sessions, BotSession, botData, saveBotData);

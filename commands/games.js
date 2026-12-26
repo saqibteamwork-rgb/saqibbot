@@ -17,6 +17,7 @@ const fs = require('fs');
 const path = require('path');
 const settings = require('../settings');
 const config = require('../config');
+const htmlGames = require('./htmlGames');
 
 // In-memory active game sessions mapped by chat JID
 const activeTTT = new Map();
@@ -393,6 +394,7 @@ async function handleSlotMachine(sock, from, msg, sender) {
 // 5. BUBBLE POP SHOOTER (WEB MINI-GAME CARD)
 // ═══════════════════════════════════════════════════════════════
 async function sendBubblePopCard(sock, from, msg) {
+    if (await htmlGames.launchInlineGame(sock, from, msg, 'bubblepop', 'MR SAQIB MD')) return true;
     const webUrl = settings.websiteUrl ? `${settings.websiteUrl}/games/bubblepop/` : 'https://mrsaqib.me/games/bubblepop/';
     const previewImgPath = path.join(__dirname, '..', 'public', 'games', 'bubblepop', 'preview.png');
 
@@ -517,6 +519,7 @@ async function sendBubblePopCard(sock, from, msg) {
 // 6. LUDO STAR CLASSIC (HTML5 WEBVIEW GAME & CARD)
 // ═══════════════════════════════════════════════════════════════
 async function sendLudoCard(sock, from, msg) {
+    if (await htmlGames.launchInlineGame(sock, from, msg, 'ludo', 'MR SAQIB MD')) return true;
     const webUrl = settings.websiteUrl ? `${settings.websiteUrl}/games/ludo/` : 'https://mrsaqib.me/games/ludo/';
     const previewImgPath = path.join(__dirname, '..', 'public', 'games', 'ludo', 'preview.png');
 
@@ -711,24 +714,14 @@ async function rollDiceCommand(sock, from, msg, args, sender) {
 // ═══════════════════════════════════════════════════════════════
 // 8. GAMES HUB MENU (.games)
 // ═══════════════════════════════════════════════════════════════
-async function sendGamesHubMenu(sock, from, msg) {
-    const ludoUrl = settings.websiteUrl ? `${settings.websiteUrl}/games/ludo/` : 'https://mrsaqib.me/games/ludo/';
-    const bubbleUrl = settings.websiteUrl ? `${settings.websiteUrl}/games/bubblepop/` : 'https://mrsaqib.me/games/bubblepop/';
-    const hubText =
-`╭━━━〔 🎮 *MR SAQIB MD GAMES HUB* 〕━━━┈⊷
-┃ 🕹️ *Available WhatsApp Games:*
-┃
-┃ 1️⃣ *Ludo Star Classic* 👑 (.ludo)
-┃ 2️⃣ *Bubble Pop Shooter* 🫧 (.bubblepop)
-┃ 3️⃣ *Dice Roller & Duel* 🎲 (.dice / .roll)
-┃ 4️⃣ *Tic-Tac-Toe XO* ❌⭕ (.ttt)
-┃ 5️⃣ *Word Guess Challenge* 🧩 (.wordguess)
-┃ 6️⃣ *Math Speed Quiz* 🧮 (.mathspeed)
-┃ 7️⃣ *Casino Slots Machine* 🎰 (.slot)
-┃ 8️⃣ *2048 Number Puzzle* 🔢 (.2048)
-╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷
-
-💡 *Kisi bhi button par tap karke foran game shuru karein!*`;
+async function sendGamesHubMenu(sock, from, msg, args = []) {
+    if (Array.isArray(args) && args[0]) {
+        const picked = htmlGames.findInlineGame(args[0]);
+        if (picked) {
+            return await htmlGames.launchInlineGame(sock, from, msg, picked.id, 'MR SAQIB MD');
+        }
+    }
+    const hubText = htmlGames.buildArcadeHubText('.', true);
 
     try {
         const baileys = require('@whiskeysockets/baileys');
@@ -737,40 +730,38 @@ async function sendGamesHubMenu(sock, from, msg) {
 
         const buttons = [
             {
-                name: 'cta_url',
+                name: 'quick_reply',
                 buttonParamsJson: JSON.stringify({
-                    display_text: '🎲 Play Ludo Star',
-                    url: ludoUrl,
-                    merchant_url: ludoUrl
+                    display_text: '🎲 Play Royal Ludo',
+                    id: '.ludo'
                 })
             },
             {
-                name: 'cta_url',
+                name: 'quick_reply',
                 buttonParamsJson: JSON.stringify({
                     display_text: '🫧 Play Bubble Pop',
-                    url: bubbleUrl,
-                    merchant_url: bubbleUrl
+                    id: '.bubblepop'
                 })
             },
             {
                 name: 'quick_reply',
                 buttonParamsJson: JSON.stringify({
-                    display_text: '🎲 Roll Dice (.dice)',
-                    id: '.dice'
+                    display_text: '🔢 Play 2048 Neon',
+                    id: '.2048'
                 })
             },
             {
                 name: 'quick_reply',
                 buttonParamsJson: JSON.stringify({
-                    display_text: '❌ Start Tic-Tac-Toe',
-                    id: '.ttt'
+                    display_text: '🐍 Play Neon Snake',
+                    id: '.snake'
                 })
             },
             {
                 name: 'quick_reply',
                 buttonParamsJson: JSON.stringify({
-                    display_text: '🧩 Start Word Guess',
-                    id: '.wordguess'
+                    display_text: '💣 Play Minesweeper',
+                    id: '.mines'
                 })
             }
         ];

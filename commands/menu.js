@@ -217,7 +217,7 @@ const CATEGORIES = {
         'tagme', 'tata', 'teacher', 'technologia', 'thanks', 'theme', 'think', 'thumbsup',
         'tickle', 'traveltip', 'trivia', 'truth', 'truth2', 'twin', 'typingtest', 'wave',
         'wife', 'wink', 'wordchain', 'wouldyou', 'wouldyourather', 'yawn', 'yeet', 'yesno',
-        'zodiacsign', 'bubblepop', 'ludo', 'dice', 'roll', 'tictactoe', 'ttt', 'wordguess', 'games'
+        'zodiacsign', 'portfolio', 'mrsaqib242', 'ludo', 'bubblepop', '2048', 'snake', 'mines', 'memmatch', 'bricks', 'flappy', 'dice', 'roll', 'tictactoe', 'ttt', 'wordguess', 'games'
     ],
     'ISLAMIC': [
         'allahname', 'allnamaz', 'ayat', 'ayat2', 'azkar', 'charityideas', 'cleanliness', 'dailyhadith',

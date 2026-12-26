@@ -93,7 +93,7 @@ const CAROUSEL_CATEGORIES = [
         name: 'FUN & GAMES',
         icon: '🎮',
         filter: 'fun',
-        cmds: ['ludo', 'bubblepop', 'games', 'ttt', 'wordguess', 'mathspeed', 'slot', 'dice', 'roll', 'joke', 'meme', 'trivia']
+        cmds: ['ludo', 'bubblepop', '2048', 'snake', 'mines', 'memmatch', 'bricks', 'flappy', 'games', 'ttt', 'wordguess', 'mathspeed', 'slot', 'dice']
     },
     {
         name: 'ANIME & WEEB',
