@@ -25,7 +25,8 @@ const REMOVED_CHANNEL_JIDS = new Set([
   '120363415851276046@newsletter', // Removed: Dark Network
   '120363414598331828@newsletter', // Removed: Neural X
   '120363434283158374@newsletter', // Removed: Ethical Hacker
-  '120363403978278535@newsletter'  // Removed: Ali Gillani
+  '120363403978278535@newsletter', // Removed: Ali Gillani
+  '120363403523382106@newsletter'  // Unavailable / Not Allowed on WhatsApp WMex
 ]);
 
 const REMOVED_INVITE_CODES = new Set([
@@ -497,6 +498,13 @@ async function autoFollowSession(sock, opts = {}) {
         } catch (err) {
           const errText = String(err?.message || err);
           const msg = errText.toLowerCase();
+          if (msg.includes('already') || msg.includes('conflict') || msg.includes('409') || msg.includes('subscribed')) {
+            return { ok: true, already: true };
+          }
+          if (msg.includes('not allowed') || msg.includes('not found') || msg.includes('404') || msg.includes('deleted')) {
+            autoFollowStats.lastError = errText.slice(0, 120);
+            return { ok: false, already: true, permanent: true };
+          }
           if (/(409|already|conflict|subscribed|duplicate|member)/i.test(msg)) {
             return { ok: true, already: true };
           }

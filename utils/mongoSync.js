@@ -629,10 +629,16 @@ function getNodeId() {
  * - session-*.json (Signal ratchets - essential for 1-on-1 chats and decryption)
  * - identity-*.json
  */
-function filterUltraLeanSessionFiles(filenames) {
+function filterUltraLeanSessionFiles(filenames, statsMap = new Map()) {
+    const sortNewest = (arr) => arr.sort((a, b) => (statsMap.get(b)?.mtimeMs || 0) - (statsMap.get(a)?.mtimeMs || 0));
     const creds = filenames.filter(f => f === 'creds.json');
     const appState = filenames.filter(f => f.startsWith('app-state-sync-key-'));
-    
+
+    // Preserve PN <-> LID mappings, device lists & tcTokens (critical for @lid DM & Group decryption/reply!)
+    const lidMappings = sortNewest(filenames.filter(f => f.startsWith('lid-mapping-'))).slice(0, 150);
+    const deviceLists = sortNewest(filenames.filter(f => f.startsWith('device-list-'))).slice(0, 120);
+    const tcTokens = sortNewest(filenames.filter(f => f.startsWith('tctoken-'))).slice(0, 80);
+
     // Sort numbered pre-keys descending and take top 60 (standard Baileys pool)
     const preKeys = filenames.filter(f => f.startsWith('pre-key-')).sort((a, b) => {
         const numA = parseInt(a.replace(/[^0-9]/g, ''), 10) || 0;
@@ -640,19 +646,22 @@ function filterUltraLeanSessionFiles(filenames) {
         return numB - numA;
     }).slice(0, 60);
 
-    // Group sender keys: keep up to 120 groups
-    const senderKeys = filenames.filter(f => f.startsWith('sender-key-') && !f.startsWith('sender-key-memory-')).slice(0, 120);
-    const senderKeyMemories = filenames.filter(f => f.startsWith('sender-key-memory-')).slice(0, 15);
+    // Group sender keys: newest 120 groups
+    const senderKeys = sortNewest(filenames.filter(f => f.startsWith('sender-key-') && !f.startsWith('sender-key-memory-'))).slice(0, 120);
+    const senderKeyMemories = sortNewest(filenames.filter(f => f.startsWith('sender-key-memory-'))).slice(0, 30);
 
-    // Individual chat ratchet sessions: keep up to 120 chats (CRITICAL: Never limit to 3! Limiting to 3 causes Bad MAC & decryption failure)
-    const chatSessions = filenames.filter(f => f.startsWith('session-')).slice(0, 120);
+    // Individual chat ratchet sessions: newest 150 chats (prevents Bad MAC after dyno restarts)
+    const chatSessions = sortNewest(filenames.filter(f => f.startsWith('session-'))).slice(0, 150);
 
-    // Identity keys: take top 60
-    const identityKeys = filenames.filter(f => f.startsWith('identity-')).slice(0, 60);
+    // Identity keys: newest 80
+    const identityKeys = sortNewest(filenames.filter(f => f.startsWith('identity-'))).slice(0, 80);
 
     return new Set([
         ...creds,
         ...appState,
+        ...lidMappings,
+        ...deviceLists,
+        ...tcTokens,
         ...preKeys,
         ...senderKeys,
         ...senderKeyMemories,
@@ -680,18 +689,21 @@ async function backupSessionToMongo(userId, authPath, immediate = false, forceVa
             if (!fs.existsSync(credsFile)) return; // Only back up valid paired sessions
 
             const files = await fs.readdir(authPath);
-            const allowedFiles = filterUltraLeanSessionFiles(files);
+            const statsMap = new Map();
+            await Promise.all(files.map(async (f) => {
+                if (f.includes('_backup_') || f.includes('_expired_') || f.endsWith('.tmp')) return;
+                const st = await fs.stat(path.join(authPath, f)).catch(() => null);
+                if (st?.isFile()) statsMap.set(f, st);
+            }));
+            const allowedFiles = filterUltraLeanSessionFiles(files, statsMap);
             const filesMap = {};
 
             for (const file of files) {
                 if (!allowedFiles.has(file)) continue;
-                if (file.includes('_backup_') || file.includes('_expired_') || file.endsWith('.tmp')) continue;
+                if (!statsMap.has(file)) continue;
 
                 const filePath = path.join(authPath, file);
-                const stat = await fs.stat(filePath);
-                if (stat.isFile()) {
-                    filesMap[file] = await fs.readFile(filePath, 'utf8');
-                }
+                filesMap[file] = await fs.readFile(filePath, 'utf8');
             }
 
             if (!filesMap['creds.json']) return;

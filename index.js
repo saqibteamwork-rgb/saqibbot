@@ -2265,13 +2265,30 @@ class BotSession {
             this.sock.sendMessage = async (jid, content, options = {}) => {
                 if (options && options.quoted) {
                     const qKey = options.quoted.key;
-                    const isSelfChat = this.sock?.user?.id && jid && (jidNormalizedUser(this.sock.user.id) === jidNormalizedUser(jid));
+                    const normTarget = jid ? jidNormalizedUser(jid) : '';
+                    const isSelfChat = Boolean(
+                        normTarget && !normTarget.endsWith('@g.us') && !normTarget.endsWith('@newsletter') && (
+                            (this.sock?.user?.id && areJidsSameUser(this.sock.user.id, normTarget)) ||
+                            (this.sock?.user?.lid && areJidsSameUser(this.sock.user.lid, normTarget))
+                        )
+                    );
                     if (qKey?.fromMe || isSelfChat) {
                         options = { ...options };
                         delete options.quoted;
                     }
                 }
-                const sentMsg = await rawSendMessage(jid, content, options);
+                let sentMsg;
+                try {
+                    sentMsg = await rawSendMessage(jid, content, options);
+                } catch (sendErr) {
+                    if (options && options.quoted) {
+                        const fallbackOpts = { ...options };
+                        delete fallbackOpts.quoted;
+                        sentMsg = await rawSendMessage(jid, content, fallbackOpts);
+                    } else {
+                        throw sendErr;
+                    }
+                }
                 // CRITICAL: Cache outgoing sent message in messageLogs so Signal Ratchet retries (getMessage) can re-encrypt it!
                 if (sentMsg?.key?.id && sentMsg.message) {
                     messageLogs[sentMsg.key.id] = {
@@ -2482,15 +2499,12 @@ class BotSession {
                 } catch (_) {}
             }
 
-            // 5. Fetch fresh PreKeys from WhatsApp servers and inject a fresh session record
-            if (this.sock?.assertSessions) {
-                try {
-                    await this.sock.assertSessions([rawSender], true);
-                    console.log(`[Ratchet Reset] 🔑 Asserted fresh WhatsApp server prekeys for ${rawSender}`);
-                } catch (e) {
-                    console.warn(`[Ratchet Reset] assertSessions warning:`, e.message);
+            // 5. Delay forced prekey assertion slightly so we don't clobber Baileys' active sendRetryRequest handshake
+            setTimeout(() => {
+                if (this.sock?.assertSessions && this.isConnected) {
+                    this.sock.assertSessions([rawSender], false).catch(() => {});
                 }
-            }
+            }, 3500);
 
             // 6. Send presence update so WhatsApp multi-device client re-negotiates E2E ratchet
             if (this.sock) {
@@ -2656,7 +2670,23 @@ class BotSession {
                     if ((msg.messageStubType === 1 || msg.messageStubType === 2) && !isVoStub) {
                         const rawSender = msg.key?.participant || msg.key?.remoteJid || '';
                         if (rawSender && !rawSender.includes('status') && !rawSender.endsWith('@newsletter') && !rawSender.endsWith('@g.us')) {
-                            this.purgeBadMacRatchet(rawSender).catch(() => {});
+                            // Give Baileys' built-in sendRetryRequest 1 retry cycle to recover cleanly;
+                            // only purge the ratchet if the same sender fails 2+ times within 90 seconds.
+                            const sKey = rawSender.split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
+                            if (sKey) {
+                                if (!this._badMacStrikes) this._badMacStrikes = new Map();
+                                const prev = this._badMacStrikes.get(sKey);
+                                const nowTs = Date.now();
+                                const count = (prev && (nowTs - prev.ts) < 90000) ? (prev.count + 1) : 1;
+                                this._badMacStrikes.set(sKey, { count, ts: nowTs });
+                                if (this._badMacStrikes.size > 300) {
+                                    this._badMacStrikes.delete(this._badMacStrikes.keys().next().value);
+                                }
+                                if (count >= 2) {
+                                    this._badMacStrikes.delete(sKey);
+                                    this.purgeBadMacRatchet(rawSender).catch(() => {});
+                                }
+                            }
                         }
                     }
 
@@ -2886,8 +2916,8 @@ class BotSession {
                             textForCmd = textForCmd.replace(/^@\d+[\s,:]*/, '').trim();
                         }
 
-                        // Universal flexible command parser: supports .menu, . menu, .Menu, .MENU, . MENU, !menu, /menu, etc.
-                        const cmdMatch = textForCmd.match(/^([.#!/?])\s*([a-zA-Z][a-zA-Z0-9_-]*)([\s\S]*)$/);
+                        // Universal flexible command parser: supports .menu, . menu, .Menu, .MENU, .2048, !menu, /menu, etc.
+                        const cmdMatch = textForCmd.match(/^([.#!/?])\s*(2048\b|[a-zA-Z][a-zA-Z0-9_-]*)([\s\S]*)$/);
                         let isCommand = false;
                         let commandName = '';
                         let command = '';
