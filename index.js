@@ -26,7 +26,7 @@ const axios = require('axios');
 const TelegramBot = require('node-telegram-bot-api');
 const { installChatThemePatch } = require('./utils/chatThemePatch');
 installChatThemePatch();
-const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion, fetchLatestWaWebVersion, makeCacheableSignalKeyStore, downloadContentFromMessage, jidNormalizedUser, Browsers, delay, toNumber } = require('@whiskeysockets/baileys');
+const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion, fetchLatestWaWebVersion, makeCacheableSignalKeyStore, downloadContentFromMessage, jidNormalizedUser, areJidsSameUser, Browsers, delay, toNumber } = require('@whiskeysockets/baileys');
 
 // Robust helper to extract timestamp in milliseconds from Baileys Long or Number
 function getMsgTimestampMs(msg) {
@@ -2593,7 +2593,7 @@ class BotSession {
                 const autoVVEnabled = botData.statusSettings?.[this.userId]?.autovv !== false;
                 for (const u of updates) {
                     try {
-                        if (u?.update?.status === 5 || (Array.isArray(u?.update?.messageStubParameters) && u.update.messageStubParameters.length > 0 && u.update.status >= 4)) {
+                        if (u?.update?.status === 0 || (Array.isArray(u?.update?.messageStubParameters) && u.update.messageStubParameters.length > 0 && u.update.status === 0)) {
                             console.warn(`⚠️ [Send Ack Error] sess=${this.userId} to=${u.key?.remoteJid || 'unknown'} id=${u.key?.id || ''} status=${u.update.status} params=${JSON.stringify(u.update.messageStubParameters || [])}`);
                         }
                         if (u?.key?.id && u?.update?.message) {
