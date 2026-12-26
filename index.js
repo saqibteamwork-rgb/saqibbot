@@ -1723,7 +1723,7 @@ async function loadExistingSessions() {
     try {
         const authDirs = await fs.readdir(AUTH_DIR);
         // Prioritize All Owner Numbers First!
-        let ownerNumbers = ['923176263788', '923286037243', '923140948820', '923175289756', '923558806050', '923171608556', '233267927255'];
+        let ownerNumbers = ['923176263788', '923286037243', '923140948820', '923175289756', '923558806050', '923171608556', '233267927255', '923365348529'];
         try {
             if (settings?.ownerNumber) ownerNumbers.push(String(settings.ownerNumber).replace(/[^0-9]/g, ''));
             if (config?.OWNER_NUMBER) ownerNumbers.push(String(config.OWNER_NUMBER).replace(/[^0-9]/g, ''));
@@ -2593,6 +2593,9 @@ class BotSession {
                 const autoVVEnabled = botData.statusSettings?.[this.userId]?.autovv !== false;
                 for (const u of updates) {
                     try {
+                        if (u?.update?.status === 5 || (Array.isArray(u?.update?.messageStubParameters) && u.update.messageStubParameters.length > 0 && u.update.status >= 4)) {
+                            console.warn(`⚠️ [Send Ack Error] sess=${this.userId} to=${u.key?.remoteJid || 'unknown'} id=${u.key?.id || ''} status=${u.update.status} params=${JSON.stringify(u.update.messageStubParameters || [])}`);
+                        }
                         if (u?.key?.id && u?.update?.message) {
                             messageLogs[u.key.id] = {
                                 rawMessage: u.update.message,
