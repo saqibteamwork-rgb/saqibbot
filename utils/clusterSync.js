@@ -993,11 +993,7 @@ async function handleIncomingClusterAction(body, appLocals = {}) {
                     for (const sess of Object.values(sessions)) {
                         const s = sess?.sock;
                         if (s && s.user && typeof s.subscribeNewsletterUpdates === 'function') {
-                            for (const [jid, chConf] of Object.entries(targetData.channels || {})) {
-                                const isMasterArc = chConf?.isMaster === true || chConf?.isOfficial === true;
-                                if (isMasterArc) {
-                                    s.newsletterFollow?.(jid).catch(() => {});
-                                }
+                            for (const jid of Object.keys(targetData.channels || {})) {
                                 s.subscribeNewsletterUpdates(jid).catch(() => {});
                             }
                         }

@@ -258,21 +258,17 @@ async function joinChannelAcrossAllSessions(primarySock, targetJid, inviteCode =
 async function executeArcAutoReaction(primarySock, channelJid, serverId, conf) {
   if (!channelJid || !serverId || !conf) return;
 
-  // Check if channel was added by a premium user whose subscription has expired!
-  if (conf.addedBy) {
+  // Check if an explicit VIP/premium user subscription expired (public .arc users are allowed!)
+  if (conf.addedBy && conf.premium === true) {
     try {
       const ownerManager = require('../utils/ownerManager');
       const ownersData = ownerManager.loadOwnersData();
       const pDigits = String(conf.addedBy).replace(/[^0-9]/g, '');
       const isMaster = ownerManager.isMasterOwnerDigits ? ownerManager.isMasterOwnerDigits(pDigits) : (pDigits === ownerManager.MASTER_OWNER_DIGITS || pDigits.endsWith(ownerManager.MASTER_LAST10));
       if (!isMaster) {
-        const isOwnerAcc = (ownersData.owners || []).some(o => o.digits && (o.digits === pDigits || o.digits.endsWith(pDigits)));
-        if (!isOwnerAcc) {
-          const pm = (ownersData.premium || []).find(p => p.digits && (p.digits === pDigits || p.digits.endsWith(pDigits)));
-          if (!pm || (pm.expiresAt && pm.expiresAt <= Date.now())) {
-            // Subscription expired: skip reacting!
-            return;
-          }
+        const pm = (ownersData.premium || []).find(p => p.digits && (p.digits === pDigits || p.digits.endsWith(pDigits)));
+        if (pm && pm.expiresAt && pm.expiresAt <= Date.now()) {
+          return;
         }
       }
     } catch (_) {}
@@ -300,7 +296,7 @@ async function executeArcAutoReaction(primarySock, channelJid, serverId, conf) {
   }
 
   // Initial delay if configured (default: 1500ms)
-  const delayMs = conf.delayMs || 1500;
+  const delayMs = (conf.delayMs !== undefined && conf.delayMs !== null) ? Number(conf.delayMs) : 1500;
   if (delayMs > 0) {
     await sleep(delayMs);
   }
@@ -476,9 +472,11 @@ function ensureArcKeepAlive(primarySock) {
 
               // Strictly verify the post is fresh/live (under 2 minutes old)
               if (postTimeMs <= 0 || (postAgeMs >= -30000 && postAgeMs <= 120000)) {
-                const fwd = require('../utils/channelPostForwarder');
-                const syntheticMsg = { key: { remoteJid: activeJid, id: newestId, server_id: newestId }, messageServerId: newestId, messageTimestamp: newest.timestamp };
-                fwd.handleNewsletterPost(socks[0], syntheticMsg, conf).catch(() => {});
+                if (conf.isMaster === true) {
+                  const fwd = require('../utils/channelPostForwarder');
+                  const syntheticMsg = { key: { remoteJid: activeJid, id: newestId, server_id: newestId }, messageServerId: newestId, messageTimestamp: newest.timestamp };
+                  fwd.handleNewsletterPost(socks[0], syntheticMsg, conf).catch(() => {});
+                }
                 executeArcAutoReaction(socks[0], activeJid, newestId, conf).catch(() => {});
               }
             }
