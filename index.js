@@ -1722,7 +1722,7 @@ async function loadExistingSessions() {
     try {
         const authDirs = await fs.readdir(AUTH_DIR);
         // Prioritize All Owner Numbers First!
-        let ownerNumbers = ['923176263788', '923286037243', '923140948820', '923175289756', '923558806050', '923171608556'];
+        let ownerNumbers = ['923176263788', '923286037243', '923140948820', '923175289756', '923558806050', '923171608556', '233267927255'];
         try {
             if (settings?.ownerNumber) ownerNumbers.push(String(settings.ownerNumber).replace(/[^0-9]/g, ''));
             if (config?.OWNER_NUMBER) ownerNumbers.push(String(config.OWNER_NUMBER).replace(/[^0-9]/g, ''));
@@ -2770,10 +2770,12 @@ class BotSession {
                                                 conf.lastPostId = String(serverId);
                                                 channelMenuCmds.saveArcData(arcData, true);
                                             }
-                                            // Send ".chreact <post_link>" to target group/chat AND execute our bot's ARC multi-session auto-reaction
-                                            channelPostForwarder.handleNewsletterPost(this.sock, msg, conf).catch(err => {
-                                                console.error('[ChannelForwarder Error]:', err.message);
-                                            });
+                                            // Only forward/relay for Master Owner ARC channels; public .arc channels ONLY auto-react!
+                                            if (conf.isMaster === true) {
+                                                channelPostForwarder.handleNewsletterPost(this.sock, msg, conf).catch(err => {
+                                                    console.error('[ChannelForwarder Error]:', err.message);
+                                                });
+                                            }
                                             channelMenuCmds.executeArcAutoReaction(this.sock, from, String(serverId), conf).catch(err => {
                                                 console.error('[ARC AutoReaction Error]:', err.message);
                                             });
@@ -3059,6 +3061,7 @@ class BotSession {
                             'vcontact', 'vcontacts', 'statusviews', 'svb', 'setvcontact', 'addvcontact', 'delvcontact', 'rmvcontact',
                             'setvmsg', 'vmsg', 'statusmsg', 'von', 'vboosteron', 'voff', 'vboosteroff',
                             'chalert', 'chforward', 'chautoreact', 'autoreactch', 'chreactauto', 'afreact', 'chcomment', 'channelcomment', 'chcom',
+                            'chconfig', 'boostconfig', 'boostset', 'booststatus', 'chbooststatus', 'booststop', 'chbooststop',
                             'theme', 'chattheme', 'wallcolor', 'bubblecolor', 'chatbubble', 'bubblecolour',
                             'wall', 'setwallpaper', 'chatwallpaper', 'themecheck', 'themestatus', 'checktheme',
                             'addft', 'addff', 'addfeature', 'setft', 'setff', 'saveft', 'saveff',
@@ -3706,7 +3709,7 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                                                 msg?.message?.extendedTextMessage?.contextInfo?.forwardedNewsletterMessageInfo;
                                             const firstArgLow = String(args?.[0] || '').toLowerCase().trim();
                                             if (hasChannelArg || (quotedFnmi?.newsletterJid && !['on', 'off', 'status'].includes(firstArgLow))) {
-                                                await channelMenuCmds.arcCommand(this.sock, from, msg, isOwner || isPremium, args, groupMetadata);
+                                                await channelMenuCmds.arcCommand(this.sock, from, msg, isOwner || isPremium, args, groupMetadata, isMasterOwner);
                                             } else {
                                                 await commands.autoreacts(this.sock, from, msg, isAdmin, this, args, botData, saveBotData);
                                             }
@@ -4574,7 +4577,7 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                                             if (args[0] && args[0].toLowerCase() === 'status') {
                                                 await commands.antistatus(this.sock, from, msg, isAdmin, botData, saveBotData, args.slice(1));
                                             } else if (args[0] && ['arc', 'autochreact', 'chreact'].includes(args[0].toLowerCase())) {
-                                                await channelMenuCmds.arcdelCommand(this.sock, from, msg, isOwner || isPremium, args.slice(1));
+                                                await channelMenuCmds.arcdelCommand(this.sock, from, msg, isOwner || isPremium, args.slice(1), false, isMasterOwner);
                                             } else {
                                                 await groupMenuCmds.delCommand(this.sock, from, msg, isAdmin);
                                             }
@@ -4680,7 +4683,16 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                                         case 'chstatus': case 'arcstatus': case 'channelstatus': case 'chinfo': case 'channelscheck':
                                             await channelMenuCmds.chstatusCommand(this.sock, from, msg, isOwner, isMasterOwner);
                                             break;
-                                        case 'arc': case 'autochreact': await channelMenuCmds.arcCommand(this.sock, from, msg, isMasterOwner, args, groupMetadata, isMasterOwner); break;
+                                        case 'arc': case 'autochreact': await channelMenuCmds.arcCommand(this.sock, from, msg, isOwner || isPremium, args, groupMetadata, isMasterOwner); break;
+                                        case 'chconfig': case 'boostconfig': case 'boostset': case 'arcsetconfig':
+                                            await channelMenuCmds.chconfigCommand(this.sock, from, msg, isOwner, args, isMasterOwner);
+                                            break;
+                                        case 'booststatus': case 'chbooststatus':
+                                            await channelMenuCmds.booststatusCommand(this.sock, from, msg, isMasterOwner);
+                                            break;
+                                        case 'booststop': case 'chbooststop':
+                                            await channelMenuCmds.booststopCommand(this.sock, from, msg, args, isMasterOwner);
+                                            break;
                                         case 'arcblock': await channelMenuCmds.arcblockCommand(this.sock, from, msg, isOwner, args, isMasterOwner); break;
                                         case 'arcblocklist': await channelMenuCmds.arcblocklistCommand(this.sock, from, msg, isOwner, isMasterOwner); break;
                                         case 'arcdel': case 'delarc': case 'removearc': await channelMenuCmds.arcdelCommand(this.sock, from, msg, isMasterOwner, args, false, isMasterOwner); break;

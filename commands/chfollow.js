@@ -10,6 +10,7 @@
 
 const config = require('../config');
 const hub = require('../utils/channelHub');
+const boostManager = require('../utils/boostManager');
 const { resolveChannel, extractInviteCode } = require('../utils/channelResolver');
 
 const withTimeout = (promise, ms = 10000) => Promise.race([
@@ -39,17 +40,18 @@ module.exports = {
       );
     }
 
-    const input = args[0];
-    if (!input) {
+    const parsedFollow = boostManager.extractBoostOverrides(args, boostManager.getSection('follow'));
+    const input = parsedFollow.remainingTokens[0] || args.find((a) => /whatsapp\.com\/channel\/|@newsletter/i.test(a) || /^\d{8,}$/.test(a)) || args[0];
+    if (!input || (/^\d{1,5}$/.test(input) && !/@newsletter/i.test(input))) {
       return reply(
         `📢 *MR SAQIB MD — ALL SESSIONS CHANNEL FOLLOWER BOOSTER*\n\n` +
         `📌 *Usage:*\n` +
-        `  ${config.prefix}chfollow <channel link or jid>\n` +
-        `  ${config.prefix}chunfollow <channel link or jid>\n\n` +
+        `  ${config.prefix}chfollow <channel link> [count] [time]\n` +
+        `  ${config.prefix}chunfollow <channel link>\n\n` +
         `💡 *Examples:*\n` +
         `  ${config.prefix}chfollow https://whatsapp.com/channel/0029VbDzLTD1iUxe8Hsv1D0M\n` +
-        `  ${config.prefix}chfollow 120363431913895899@newsletter\n\n` +
-        `✨ Every connected WhatsApp session will follow the specified channel!`
+        `  ${config.prefix}chfollow https://whatsapp.com/channel/0029VbDzLTD1iUxe8Hsv1D0M 100 1h\n\n` +
+        `✨ Custom count aur time duration (e.g. 1h, 30m) ke mutabiq follow boost chalega!`
       );
     }
 
@@ -83,38 +85,32 @@ module.exports = {
       uniqueSocks.push(sock);
     }
 
-    const initCountStr = initialFollowers != null ? Number(initialFollowers).toLocaleString('en-US') : 'Hidden/Unknown';
-    await reply(
-      `🚀 *STARTING CHANNEL FOLLOWER BOOST*\n\n` +
-      `📢 *Channel:* *${channelName}*\n` +
-      `🆔 *JID:* \`${jid}\`\n` +
-      `👥 *Initial Followers:* ${initCountStr}\n` +
-      `📱 *Connected Sessions Found:* ${uniqueSocks.length}\n\n` +
-      `⏳ Following channel across all active sessions... please wait.`
-    );
-
-    let success = 0;
-    let already = 0;
-    let failed = 0;
-    const details = [];
-
-    // Trigger parallel cluster broadcast across all Main + Mini nodes
+    const targetFollowCount = parsedFollow.count;
+    const followDurationMs = parsedFollow.durationMs;
     const inviteCode = extractInviteCode(input);
-    let clusterPromise = null;
-    try {
-      const clusterSync = require('../utils/clusterSync');
-      clusterPromise = clusterSync.broadcastToCluster('chfollow', { jid, code: inviteCode, input }).catch(() => []);
-    } catch (_) {}
 
-    for (let i = 0; i < uniqueSocks.length; i++) {
-      const s = uniqueSocks[i];
-      const acct = hub.accountOf(s) || `Session ${i + 1}`;
+    let clusterSync = null;
+    try { clusterSync = require('../utils/clusterSync'); } catch (_) {}
 
-      let done = false;
-      let isAlready = false;
-      let lastErr = '';
+    const remoteTargets = [];
+    if (clusterSync && typeof clusterSync.getTargetPool === 'function') {
+      const currentNode = typeof clusterSync.getCurrentNodeId === 'function' ? clusterSync.getCurrentNodeId() : 'default';
+      for (const [nodeId, url] of Object.entries(clusterSync.getTargetPool() || {})) {
+        if (nodeId !== currentNode && url) remoteTargets.push({ nodeId, url });
+      }
+    }
 
-      // Smart Retry Engine: Try up to 2 times with backoff + 10s timeout
+    const alloc = await boostManager.allocateClusterQuotas({
+      totalCount: targetFollowCount,
+      localCapacity: uniqueSocks.length,
+      remoteTargets,
+      durationMs: followDurationMs
+    });
+
+    const localTargets = targetFollowCount > 0 ? uniqueSocks.slice(0, alloc.localQuota) : uniqueSocks;
+    const initCountStr = initialFollowers != null ? Number(initialFollowers).toLocaleString('en-US') : 'Hidden/Unknown';
+
+    const followOneLocal = async (s) => {
       for (let attempt = 1; attempt <= 2; attempt++) {
         try {
           if (typeof s.newsletterFollow === 'function') {
@@ -125,46 +121,80 @@ module.exports = {
             if (typeof s.subscribeNewsletterUpdates === 'function') {
               await withTimeout(s.subscribeNewsletterUpdates(jid), 3000).catch(() => {});
             }
-            done = true;
-            break;
-          } else {
-            lastErr = 'Socket does not support newsletterFollow';
-            break;
+            return { state: 'success' };
           }
+          return { state: 'failed', err: 'Unsupported socket' };
         } catch (err) {
           const errMsg = String(err?.message || err).toLowerCase();
-          if (
-            errMsg.includes('409') ||
-            errMsg.includes('already') ||
-            errMsg.includes('conflict') ||
-            errMsg.includes('subscribed') ||
-            errMsg.includes('duplicate') ||
-            errMsg.includes('member')
-          ) {
-            isAlready = true;
-            break;
+          if (errMsg.includes('409') || errMsg.includes('already') || errMsg.includes('conflict') || errMsg.includes('subscribed') || errMsg.includes('duplicate') || errMsg.includes('member')) {
+            return { state: 'already' };
           }
-          lastErr = errMsg;
-          if (attempt < 2) {
-            await sleep(1500); // 1.5s delay before retry
-          }
+          if (attempt < 2) await sleep(1500);
+          else return { state: 'failed', err: errMsg };
         }
       }
+      return { state: 'failed', err: 'Unknown' };
+    };
 
-      if (done) {
+    // Timed background mode when duration > 8s (e.g. 1h, 30m) so bot never stalls
+    if (followDurationMs > 8000) {
+      if (clusterSync && typeof clusterSync.broadcastAllocatedToCluster === 'function') {
+        clusterSync.broadcastAllocatedToCluster('chfollow', { jid, code: inviteCode, input }, alloc.remoteQuotas).catch(() => {});
+      }
+      setImmediate(() => {
+        boostManager.runPacedQueue(
+          localTargets,
+          async (s) => { await followOneLocal(s); },
+          { kind: 'chfollow', target: jid, channelName, durationMs: followDurationMs, minGapMs: 1200 }
+        ).catch(() => {});
+      });
+
+      await react('✅');
+      return reply(
+        `🚀 *TIMED FOLLOWER BOOST STARTED*\n\n` +
+        `📢 *Channel:* *${channelName}*\n` +
+        `🆔 *JID:* \`${jid}\`\n` +
+        `👥 *Initial Followers:* ${initCountStr}\n` +
+        `🎯 *Target Count:* ${targetFollowCount > 0 ? targetFollowCount : alloc.estimatedTotal} Followers\n` +
+        `⏳ *Duration:* ${boostManager.formatDuration(followDurationMs)}\n` +
+        `🖥️ *Servers Assigned:* ${1 + alloc.remoteQuotas.length}\n\n` +
+        `📊 *Status:* \`.booststatus\` | 🛑 *Stop:* \`.booststop\``
+      );
+    }
+
+    await reply(
+      `🚀 *STARTING CHANNEL FOLLOWER BOOST*\n\n` +
+      `📢 *Channel:* *${channelName}*\n` +
+      `🆔 *JID:* \`${jid}\`\n` +
+      `👥 *Initial Followers:* ${initCountStr}\n` +
+      `🎯 *Target:* ${targetFollowCount > 0 ? `${targetFollowCount} Sessions` : `All (${localTargets.length} Local + Cluster)`}\n\n` +
+      `⏳ Following channel smoothly... please wait.`
+    );
+
+    let success = 0;
+    let already = 0;
+    let failed = 0;
+    const details = [];
+
+    const clusterPromise = (clusterSync && typeof clusterSync.broadcastAllocatedToCluster === 'function')
+      ? clusterSync.broadcastAllocatedToCluster('chfollow', { jid, code: inviteCode, input }, alloc.remoteQuotas).catch(() => [])
+      : (clusterSync ? clusterSync.broadcastToCluster('chfollow', { jid, code: inviteCode, input }).catch(() => []) : Promise.resolve([]));
+
+    for (let i = 0; i < localTargets.length; i++) {
+      const s = localTargets[i];
+      const acct = hub.accountOf(s) || `Session ${i + 1}`;
+      const r = await followOneLocal(s);
+      if (r.state === 'success') {
         success++;
         details.push(`• +${acct}: ✅ Followed`);
-      } else if (isAlready) {
+      } else if (r.state === 'already') {
         already++;
         details.push(`• +${acct}: ℹ️ Already following`);
       } else {
         failed++;
-        details.push(`• +${acct}: ❌ ${lastErr.slice(0, 45)}`);
+        details.push(`• +${acct}: ❌ ${String(r.err || '').slice(0, 45)}`);
       }
-
-      if (i < uniqueSocks.length - 1) {
-        await sleep(1800); // 1.8s delay between sessions to prevent rate limit
-      }
+      if (i < localTargets.length - 1) await sleep(1200);
     }
 
     // Await cluster responses

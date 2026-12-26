@@ -13,6 +13,45 @@
     "🎉"
   ],
   "accounts": {
+    "2694838785": {
+      "enabled": true,
+      "emojis": null,
+      "totalReacted": 143,
+      "lastReactedAt": 1797697142817,
+      "channelCount": 16,
+      "followedJids": [
+        "120363432395555284@newsletter",
+        "120363429984100661@newsletter",
+        "120363431124302760@newsletter",
+        "120363431913895899@newsletter",
+        "120363412633777375@newsletter",
+        "120363414421968417@newsletter",
+        "120363409638388648@newsletter",
+        "120363433562476038@newsletter",
+        "120363412259265847@newsletter",
+        "120363405949843960@newsletter",
+        "120363415709694962@newsletter",
+        "120363431981785819@newsletter",
+        "120363413831812774@newsletter",
+        "120363418542145010@newsletter",
+        "120363431617074285@newsletter",
+        "120363426969260431@newsletter"
+      ],
+      "updatedAt": 1797739811280
+    },
+    "2694842687": {
+      "enabled": true,
+      "emojis": null,
+      "totalReacted": 0,
+      "lastReactedAt": null,
+      "channelCount": 3,
+      "followedJids": [
+        "120363429984100661@newsletter",
+        "120363431124302760@newsletter",
+        "120363431913895899@newsletter"
+      ],
+      "updatedAt": 1797657887083
+    },
     "2348144846946": {
       "enabled": true,
       "emojis": null,
@@ -1105,5 +1144,5 @@
       "updatedAt": 1796024882055
     }
   },
-  "updatedAt": 1796024882055
+  "updatedAt": 1797739811280
 }

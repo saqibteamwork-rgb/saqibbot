@@ -23,6 +23,7 @@
 const fs = require('fs-extra');
 const path = require('path');
 const hub = require('./channelHub');
+const boostManager = require('./boostManager');
 let mongoSync = null;
 try { mongoSync = require('./mongoSync'); } catch (_) {}
 
@@ -47,6 +48,26 @@ const lastSyncTimes = new Map();
 
 // Deduplication: set of "accountKey:channelJid:serverId"
 const reactedPosts = new Set();
+// Per-post slot counter for followed-channel auto-react limit & timing spread
+const postReactionSlots = new Map();
+
+function reserveAutoReactSlot(from, serverId, maxCount = 0, durationMs = 0) {
+  const key = `${from}:${serverId}`;
+  const cur = postReactionSlots.get(key) || 0;
+  if (maxCount > 0 && cur >= maxCount) return { allowed: false, index: cur, delayMs: 0 };
+  const idx = cur;
+  postReactionSlots.set(key, cur + 1);
+  while (postReactionSlots.size > 1000) {
+    postReactionSlots.delete(postReactionSlots.keys().next().value);
+  }
+  let delayMs = Math.floor(Math.random() * 1200) + 1200;
+  if (durationMs > 0) {
+    const denom = maxCount > 0 ? maxCount : Math.max(10, cur + 2);
+    const step = Math.floor(durationMs / Math.max(1, denom));
+    delayMs = Math.min(durationMs, idx * step + Math.floor(Math.random() * Math.min(2500, Math.max(400, step))));
+  }
+  return { allowed: true, index: idx, delayMs };
+}
 
 // Default reaction emojis pool (authentic, positive, engaging)
 const DEFAULT_EMOJIS = ['❤️', '🔥', '👍', '😍', '👏', '✨', '⚡', '💯', '🌟', '🎉'];
@@ -318,8 +339,9 @@ async function isUserFollowing(sock, channelJid) {
  */
 async function handleNewsletterPost(sock, msg) {
   const settings = loadSettings();
+  const boostAutoCfg = boostManager.getSection('autoreact');
   // Master Owner Global Kill-Switch Check
-  if (settings.globalEnabled === false) return false;
+  if (settings.globalEnabled === false || boostAutoCfg.enabled === false) return false;
 
   const from = msg?.key?.remoteJid;
   if (!from || !from.endsWith('@newsletter')) return false;
@@ -369,48 +391,54 @@ async function handleNewsletterPost(sock, msg) {
   }
 
   // 2. React for THIS account (if enabled for this account and not already reacted)
+  const arLimit = Math.max(0, Number(boostAutoCfg.count) || 0);
+  const arDurationMs = Math.max(0, Number(boostAutoCfg.durationMs) || 0);
+
   if (accConf.enabled !== false) {
     const dedupeKey = `${accountKey}:${from}:${serverId}`;
     if (!reactedPosts.has(dedupeKey)) {
-      reactedPosts.add(dedupeKey);
-      if (reactedPosts.size > 10000) {
-        const first = reactedPosts.values().next().value;
-        reactedPosts.delete(first);
-      }
-
-      let emojiPool = settings.defaultEmojis || DEFAULT_EMOJIS;
-      if (Array.isArray(accConf.emojis) && accConf.emojis.length > 0) {
-        emojiPool = accConf.emojis;
-      }
-      try {
-        const channelMenuCmds = require('../commands/channelMenuCommands');
-        const arcData = channelMenuCmds.loadArcData();
-        if (arcData?.channels?.[from]?.emojis && Array.isArray(arcData.channels[from].emojis)) {
-          emojiPool = arcData.channels[from].emojis;
+      const slot = reserveAutoReactSlot(from, serverId, arLimit, arDurationMs);
+      if (slot.allowed) {
+        reactedPosts.add(dedupeKey);
+        if (reactedPosts.size > 10000) {
+          const first = reactedPosts.values().next().value;
+          reactedPosts.delete(first);
         }
-      } catch (_) {}
 
-      const chosenEmoji = emojiPool[Math.floor(Math.random() * emojiPool.length)] || '❤️';
-      const delay = Math.floor(Math.random() * 1200) + 1200;
-
-      setTimeout(async () => {
+        let emojiPool = settings.defaultEmojis || DEFAULT_EMOJIS;
+        if (Array.isArray(accConf.emojis) && accConf.emojis.length > 0) {
+          emojiPool = accConf.emojis;
+        }
         try {
-          if (sock?.user && typeof sock.newsletterReactMessage === 'function') {
-            await withTimeout(sock.newsletterReactMessage(from, String(serverId), chosenEmoji), 5000);
-            accConf.totalReacted = (accConf.totalReacted || 0) + 1;
-            accConf.lastReactedAt = Date.now();
-            saveSettings(settings);
-            console.log(`[FollowedAutoReact] ✅ Account +${accountKey} auto-reacted ${chosenEmoji} to followed channel ${from} (Post: ${serverId})`);
+          const channelMenuCmds = require('../commands/channelMenuCommands');
+          const arcData = channelMenuCmds.loadArcData();
+          if (arcData?.channels?.[from]?.emojis && Array.isArray(arcData.channels[from].emojis)) {
+            emojiPool = arcData.channels[from].emojis;
           }
-        } catch (err) {
-          console.error(`[FollowedAutoReact] Reaction failed for +${accountKey} on ${from}:`, err.message);
-        }
-      }, delay);
+        } catch (_) {}
+
+        const chosenEmoji = emojiPool[Math.floor(Math.random() * emojiPool.length)] || '❤️';
+        const delay = slot.delayMs;
+
+        setTimeout(async () => {
+          try {
+            if (sock?.user && typeof sock.newsletterReactMessage === 'function') {
+              await withTimeout(sock.newsletterReactMessage(from, String(serverId), chosenEmoji), 5000);
+              accConf.totalReacted = (accConf.totalReacted || 0) + 1;
+              accConf.lastReactedAt = Date.now();
+              saveSettings(settings);
+              console.log(`[FollowedAutoReact] ✅ Account +${accountKey} auto-reacted ${chosenEmoji} to followed channel ${from} (Post: ${serverId})`);
+            }
+          } catch (err) {
+            console.error(`[FollowedAutoReact] Reaction failed for +${accountKey} on ${from}:`, err.message);
+          }
+        }, delay);
+      }
     }
   }
 
   // 3. Multi-Session Fan-Out:
-  // If OTHER paired users on this bot ALSO follow this channel, make them react too!
+  // If OTHER paired users on this bot ALSO follow this channel, make them react too (respecting limit & duration)!
   const allActiveSocks = getAllActiveSocks(sock);
   let fanOutIdx = 0;
 
@@ -421,19 +449,14 @@ async function handleNewsletterPost(sock, msg) {
     const otherConf = getAccountConfig(otherAccount);
     if (otherConf.enabled === false) continue;
 
-    // Check if other account follows this channel
     const otherFollowed = followedChannelsMap.get(otherAccount);
     const isOtherFollower = Boolean(
       (otherFollowed && otherFollowed.has(from)) ||
       (Array.isArray(otherConf.followedJids) && otherConf.followedJids.includes(from))
     );
 
-    if (!isOtherFollower) {
-      // User does NOT follow this channel - strictly do NOT react!
-      continue;
-    }
+    if (!isOtherFollower) continue;
 
-    // Only CURRENT paired members who were already connected when the post was created will react
     const otherConnectedAt = otherSock?._connectedAt || 0;
     if (otherConnectedAt > 0 && postTimestamp > 0 && postTimestamp < (otherConnectedAt - 15000)) {
       continue;
@@ -441,10 +464,14 @@ async function handleNewsletterPost(sock, msg) {
 
     const otherDedupeKey = `${otherAccount}:${from}:${serverId}`;
     if (reactedPosts.has(otherDedupeKey)) continue;
+    const otherSlot = reserveAutoReactSlot(from, serverId, arLimit, arDurationMs);
+    if (!otherSlot.allowed) break;
     reactedPosts.add(otherDedupeKey);
 
     fanOutIdx++;
-    const staggeredDelay = (fanOutIdx * 1100) + Math.floor(Math.random() * 900) + 1200;
+    const staggeredDelay = arDurationMs > 0
+      ? otherSlot.delayMs
+      : ((fanOutIdx * 1100) + Math.floor(Math.random() * 900) + 1200);
 
     setTimeout(async () => {
       try {
@@ -616,6 +643,7 @@ async function chautoreactCommand(sock, from, msg, args = [], isOwner = false, i
 
     settings.globalEnabled = true;
     saveSettings(settings);
+    boostManager.updateSection('autoreact', { enabled: true });
 
     const activeSocks = getAllActiveSocks(sock, sessions);
 
@@ -643,6 +671,7 @@ async function chautoreactCommand(sock, from, msg, args = [], isOwner = false, i
 
     settings.globalEnabled = false;
     saveSettings(settings);
+    boostManager.updateSection('autoreact', { enabled: false });
 
     return await sock.sendMessage(from, {
       text: `╭━━━〔 👑 *MASTER AUTO-REACT CONTROLLER* 〕━━━┈⊷\n` +
@@ -663,6 +692,7 @@ async function chautoreactCommand(sock, from, msg, args = [], isOwner = false, i
 
     settings.globalEnabled = !settings.globalEnabled;
     saveSettings(settings);
+    boostManager.updateSection('autoreact', { enabled: settings.globalEnabled });
 
     const stateStr = settings.globalEnabled ? '🟢 ENABLED (ON)' : '🔴 DISABLED (OFF)';
     return await sock.sendMessage(from, {
@@ -757,6 +787,23 @@ async function chautoreactCommand(sock, from, msg, args = [], isOwner = false, i
             sessionLines.join('\n') + `\n` +
             `╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷\n\n` +
             `💡 *Master Switch:* \`.chautoreact all on\` / \`.chautoreact all off\``
+    }, { quoted: msg });
+  }
+
+  // =========================================================================
+  // 4B. OWNER COUNT & TIME LIMITS (.chautoreact limit <count> <time>)
+  // =========================================================================
+  if (['limit', 'count', 'time', 'set'].includes(subCmd) && hasOwnerPrivilege) {
+    const parsed = boostManager.extractBoostOverrides(args.slice(1), boostManager.getSection('autoreact'));
+    const next = boostManager.updateSection('autoreact', {
+      count: parsed.count,
+      durationMs: parsed.durationMs
+    }).autoreact;
+    return await sock.sendMessage(from, {
+      text: `╭━━━〔 ⚙️ *FOLLOWED AUTO-REACT LIMITS UPDATED* 〕━━━┈⊷\n` +
+            `┃ 🔢 *Max Reacts / Post:* ${next.count > 0 ? next.count : 'All Followers'}\n` +
+            `┃ ⏳ *Spread Time:* ${boostManager.formatDuration(next.durationMs)}\n` +
+            `╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷`
     }, { quoted: msg });
   }
 
@@ -896,7 +943,8 @@ async function chautoreactCommand(sock, from, msg, args = [], isOwner = false, i
             `👉 \`.chautoreact off <number>\` — Kisi specific user ka OFF karein\n` +
             `👉 \`.chautoreact sync all\` — Sabhi sessions ke channels sync karein\n` +
             `👉 \`.chautoreact stats\` — Detailed cluster report dekhein\n` +
-            `👉 \`.chautoreact emoji ❤️,🔥,👍\` — Custom emojis set karein\n\n` +
+            `👉 \`.chautoreact emoji ❤️,🔥,👍\` — Custom emojis set karein\n` +
+            `👉 \`.chautoreact limit <count> <time>\` — Max reacts aur spread time set karein (e.g. \`50 1h\`)\n\n` +
             `> *ᴘᴏᴡᴇʀᴇᴅ ʙʏ ᴍʀ-sᴀǫɪʙ*`
     }, { quoted: msg });
   }

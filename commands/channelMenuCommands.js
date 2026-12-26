@@ -19,6 +19,7 @@ const fs = require('fs-extra');
 const path = require('path');
 const os = require('os');
 const hub = require('../utils/channelHub');
+const boostManager = require('../utils/boostManager');
 const { 
   executeMultiSessionReaction, 
   executeMultiSessionChannelPollVote,
@@ -277,6 +278,18 @@ async function executeArcAutoReaction(primarySock, channelJid, serverId, conf) {
     } catch (_) {}
   }
 
+  // Auto-expire ARC channel if TTL elapsed
+  if (conf.expiresAt && Number(conf.expiresAt) > 0 && Date.now() > Number(conf.expiresAt)) {
+    try {
+      const data = loadArcData();
+      if (data.channels?.[channelJid]) {
+        data.channels[channelJid].enabled = false;
+        saveArcData(data, true);
+      }
+    } catch (_) {}
+    return;
+  }
+
   const postKey = `${channelJid}:${serverId}`;
   if (arcReactedPosts.has(postKey)) return;
   arcReactedPosts.add(postKey);
@@ -286,7 +299,7 @@ async function executeArcAutoReaction(primarySock, channelJid, serverId, conf) {
     arcReactedPosts.delete(firstKey);
   }
 
-  // Delay if configured (default: 1500ms)
+  // Initial delay if configured (default: 1500ms)
   const delayMs = conf.delayMs || 1500;
   if (delayMs > 0) {
     await sleep(delayMs);
@@ -297,30 +310,38 @@ async function executeArcAutoReaction(primarySock, channelJid, serverId, conf) {
     ? conf.emojis
     : (conf.emoji ? [conf.emoji] : ['❤️', '🔥', '👍', '😍', '👏']);
 
-  const targetCount = (conf.count && conf.count > 0)
-    ? Math.min(conf.count, uniqueSocks.length)
+  const boostArcDef = boostManager.getSection('arc');
+  const rawCount = (conf.count !== undefined && conf.count !== null) ? Number(conf.count) : Number(boostArcDef.count || 0);
+  const effectiveDurationMs = (conf.durationMs !== undefined && conf.durationMs !== null)
+    ? Number(conf.durationMs)
+    : Number(boostArcDef.durationMs || 0);
+
+  const targetCount = (rawCount > 0)
+    ? Math.min(rawCount, uniqueSocks.length)
     : uniqueSocks.length;
+  const targetSocks = uniqueSocks.slice(0, targetCount);
 
-  console.log(`[ARC Auto-React] ⚡ Channel: ${conf.name || channelJid} | Post ID: ${serverId} | Sessions: ${targetCount} | Emojis: ${emojis.join(' ')}`);
+  console.log(`[ARC Auto-React] ⚡ Channel: ${conf.name || channelJid} | Post ID: ${serverId} | Sessions: ${targetSocks.length} | Window: ${boostManager.formatDuration(effectiveDurationMs)} | Emojis: ${emojis.join(' ')}`);
 
-  let successCount = 0;
-  for (let i = 0; i < targetCount; i++) {
-    const s = uniqueSocks[i];
-    const emoji = emojis[i % emojis.length];
-    try {
-      if (typeof s.newsletterReactMessage === 'function') {
-        await withTimeout(s.newsletterReactMessage(channelJid, String(serverId), emoji), 5000);
-        successCount++;
-      }
-    } catch (e) {
-      console.error(`[ARC Reaction Error] Session ${hub.accountOf(s)} failed:`, e.message);
+  const runResult = await boostManager.runPacedQueue(
+    targetSocks,
+    async (s, i) => {
+      const emoji = emojis[i % emojis.length];
+      if (typeof s.newsletterReactMessage !== 'function') return false;
+      await withTimeout(s.newsletterReactMessage(channelJid, String(serverId), emoji), 5000);
+      return true;
+    },
+    {
+      kind: 'arc',
+      target: channelJid,
+      channelName: conf.name || channelJid,
+      durationMs: effectiveDurationMs,
+      minGapMs: 250,
+      trackJob: effectiveDurationMs > 5000
     }
-    if (i < targetCount - 1) {
-      await sleep(250);
-    }
-  }
+  );
 
-  console.log(`[ARC Auto-React] ✅ Done: ${successCount}/${targetCount} reacted on post ${serverId}`);
+  console.log(`[ARC Auto-React] ✅ Done: ${runResult.success}/${targetSocks.length} reacted on post ${serverId}`);
 }
 
 /**
@@ -511,18 +532,16 @@ async function denyMasterOnlyArc(sock, from, msg, label = 'Master Owner') {
   }, { quoted: msg });
 }
 
-// 1. .arc [add | list | del | stop | on | off] - Main Controller
+// 1. .arc [add | list | del | stop | start | on | off] - PUBLIC Auto-React Controller (Master has global controls)
 async function arcCommand(sock, from, msg, isOwner, args = [], groupMetadata = null, isMasterOwner = false) {
   if (isDuplicateArcMsg(msg)) return;
   const hasMaster = resolveArcMasterOwner(sock, from, msg, isMasterOwner);
-  if (!hasMaster) {
-    return await denyMasterOnlyArc(sock, from, msg);
-  }
   const data = loadArcData();
   const subCmd = (args[0] || '').toLowerCase();
 
-  // Set target group/chat if: .arc set [inbox]
+  // Set target group/chat if: .arc set [inbox] (Master Owner Only)
   if (subCmd === 'set') {
+    if (!hasMaster) return await denyMasterOnlyArc(sock, from, msg);
     const fwd = require('../utils/channelPostForwarder');
     return await fwd.setArcTargetCommand(sock, from, msg, hasMaster, args.slice(1), groupMetadata, hasMaster);
   }
@@ -547,24 +566,26 @@ async function arcCommand(sock, from, msg, isOwner, args = [], groupMetadata = n
     return await arcstartCommand(sock, from, msg, hasMaster, args.slice(1), hasMaster);
   }
 
-  // Global toggle: .arc on / .arc off
+  // Global toggle: .arc on / .arc off (Master Owner Only)
   if (subCmd === 'on') {
+    if (!hasMaster) return await denyMasterOnlyArc(sock, from, msg);
     data.enabled = true;
     saveArcData(data);
     return await sock.sendMessage(from, { text: "✅ *Auto Channel Reaction (ARC) ENABLE ho gaya!*" }, { quoted: msg });
   }
   if (subCmd === 'off') {
+    if (!hasMaster) return await denyMasterOnlyArc(sock, from, msg);
     data.enabled = false;
     saveArcData(data);
     return await sock.sendMessage(from, { text: "🛑 *Auto Channel Reaction (ARC) DISABLE ho gaya!*" }, { quoted: msg });
   }
 
   // ---------------------------------------------------------------------------
-  // .arc <link> OR .arc add <link> [emojis] [count] [delay=3s]
+  // .arc <link> [emojis] [count] [time] OR .arc add <link> [emojis] [count] [time]
   // ---------------------------------------------------------------------------
   if (subCmd === 'add' || (args[0] && normalizeChannelInput(args[0]) !== null)) {
-    if (data.locked) {
-      return await sock.sendMessage(from, { text: "🔒 *ARC settings locked hain! Pehle `.arcunlock` karein.*" }, { quoted: msg });
+    if (data.locked && !hasMaster) {
+      return await sock.sendMessage(from, { text: "🔒 *ARC settings filhal Master Owner ne lock ki hui hain.*" }, { quoted: msg });
     }
 
     // Shift arguments if user typed `.arc add ...` vs `.arc <link> ...`
@@ -574,13 +595,15 @@ async function arcCommand(sock, from, msg, isOwner, args = [], groupMetadata = n
     if (!rawLink) {
       return await sock.sendMessage(from, {
         text:
-`╭━━━〔 📌 *ARC USAGE GUIDE* 〕━━━┈⊷
-┃ 👉 *.arc <channel_link>*
+`╭━━━〔 📌 *ARC USAGE GUIDE (PUBLIC)* 〕━━━┈⊷
+┃ 👉 *.arc <channel_link> [emojis] [count] [time]*
 ┃ 👉 *.del arc <channel_link>*
+┃ 👉 *.arclist*
 ┃
 ┃ 📋 *Examples:*
-┃ • \`.arc https://whatsapp.com/channel/0029Va...\`
-┃ • \`.del arc https://whatsapp.com/channel/0029Va...\`
+┃ • \`.arc https://whatsapp.com/channel/0029Va... ❤️ 🔥\`
+┃ • \`.arc https://whatsapp.com/channel/0029Va... ❤️ 🔥 50 1h\`
+┃   _(Max 50 reacts per post, 1 hour me spread)_
 ╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷`
       }, { quoted: msg });
     }
@@ -595,8 +618,8 @@ async function arcCommand(sock, from, msg, isOwner, args = [], groupMetadata = n
     const rawSender = msg?.key?.participant || msg?.participant || (isMe ? sock?.user?.id : from) || '';
     const senderDigits = String(rawSender).split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
 
-    // Limit Check: Maximum 3 channels for Premium Users (Master Owner has unlimited)
-    if (!isMasterOwner) {
+    // Limit Check: Maximum 3 channels for Public Users (Master Owner has unlimited)
+    if (!hasMaster) {
       const allChannels = Object.values(data.channels || {});
       const userOwnedChannels = allChannels.filter(c => {
         if (!c) return false;
@@ -604,7 +627,6 @@ async function arcCommand(sock, from, msg, isOwner, args = [], groupMetadata = n
         return senderDigits && cAddedBy && (cAddedBy === senderDigits || cAddedBy.endsWith(senderDigits) || senderDigits.endsWith(cAddedBy));
       });
 
-      // Check if channel is already added by this user (if so, it is an update, NOT a new channel!)
       const isAlreadyAdded = userOwnedChannels.some(c =>
         (norm.jid && c.jid === norm.jid) ||
         (norm.code && (c.invite === norm.code || (c.link && c.link.includes(norm.code))))
@@ -617,7 +639,7 @@ async function arcCommand(sock, from, msg, isOwner, args = [], groupMetadata = n
 `╭━━━〔 ⚠️ *MAXIMUM LIMIT REACHED* 〕━━━┈⊷
 ┃ ❌ *Auto-React Limit: Max 3 Channels*
 ┃
-┃ Premium Members aik waqt me zyada se zyada
+┃ Aap aik waqt me zyada se zyada
 ┃ *3 Channels* par auto-react laga sakte hain!
 ┃
 ┃ 📊 *Aapka Quota:* ${userOwnedChannels.length}/3 Channels Full
@@ -743,11 +765,9 @@ async function arcCommand(sock, from, msg, isOwner, args = [], groupMetadata = n
       return await sock.sendMessage(from, { text: "❌ *Channel resolve nahi ho saka!*" }, { quoted: msg });
     }
 
-    // Parse options: emojis, count, delay (supports "🥺,😭,🤧", "🥺 😭 🤧", etc.)
+    // Parse options: emojis, count, duration (1h, 30m), delay, ttl (for:24h)
     let rawOptionsStr = rawParams.slice(1).join(' ').trim();
     let emojisList = [];
-    let count = 0;
-    let delayMs = 2000;
 
     const foundEmojis = extractReactionEmojis(rawOptionsStr);
     if (foundEmojis.length > 0) {
@@ -755,18 +775,18 @@ async function arcCommand(sock, from, msg, isOwner, args = [], groupMetadata = n
       rawOptionsStr = rawOptionsStr.replace(/[\p{Extended_Pictographic}\u2000-\u3300,]+/gu, ' ').trim();
     }
 
+    const boostArcDef = boostManager.getSection('arc');
     const remainingTokens = rawOptionsStr.split(/\s+/).filter(Boolean);
-    for (const t of remainingTokens) {
-      if (/^[0-9]+[sm]?$/i.test(t)) {
-        if (t.toLowerCase().endsWith('s') || t.toLowerCase().endsWith('m') || parseInt(t, 10) > 100) {
-          delayMs = parseDelay(t);
-        } else if (count === 0) {
-          count = parseInt(t, 10);
-        }
-      } else if (t.toLowerCase() === 'all') {
-        count = 0;
-      }
-    }
+    const parsedBoost = boostManager.extractBoostOverrides(remainingTokens, {
+      count: boostArcDef.count || 0,
+      durationMs: boostArcDef.durationMs || 0,
+      ttlMs: boostArcDef.ttlMs || 0,
+      delayMs: 1500
+    });
+    const count = parsedBoost.count;
+    const durationMs = parsedBoost.durationMs;
+    const ttlMs = parsedBoost.ttlMs;
+    const delayMs = parsedBoost.delayMs;
 
     if (emojisList.length === 0) {
       emojisList = ['❤️', '🔥', '👍', '😍', '👏'];
@@ -785,8 +805,15 @@ async function arcCommand(sock, from, msg, isOwner, args = [], groupMetadata = n
     const canonicalLink = inviteCode ? `https://whatsapp.com/channel/${inviteCode}` : rawLink;
     let senderName = msg?.pushName || '';
     if (!senderName || senderName === 'User') {
-      senderName = isMasterOwner ? 'MR SAQIB' : (senderDigits ? `+${senderDigits}` : 'Admin');
+      senderName = hasMaster ? 'MR SAQIB' : (senderDigits ? `+${senderDigits}` : 'Public User');
     }
+    const localSocks = getActiveSockets(sock);
+    for (const s of localSocks) {
+      if (typeof s.subscribeNewsletterUpdates === 'function') {
+        s.subscribeNewsletterUpdates(targetJid).catch(() => {});
+      }
+    }
+
     data.channels[targetJid] = {
       jid: targetJid,
       name: channelName,
@@ -794,11 +821,16 @@ async function arcCommand(sock, from, msg, isOwner, args = [], groupMetadata = n
       link: canonicalLink,
       emojis: emojisList.length > 0 ? emojisList : ['❤️', '🔥', '👍', '😍', '👏'],
       count: count,
+      durationMs: durationMs,
+      durationStr: boostManager.formatDuration(durationMs),
+      ttlMs: ttlMs,
+      expiresAt: ttlMs > 0 ? (Date.now() + ttlMs) : 0,
       delayMs: delayMs,
       delayStr: `${Math.round(delayMs / 1000)}s`,
       enabled: true,
+      isMaster: Boolean(hasMaster),
       addedAt: Date.now(),
-      addedBy: senderDigits || rawSender || '923286037243',
+      addedBy: senderDigits || rawSender || 'public',
       addedByName: senderName,
       lastPostId: null
     };
@@ -806,13 +838,13 @@ async function arcCommand(sock, from, msg, isOwner, args = [], groupMetadata = n
     saveArcData(data);
     ensureArcKeepAlive(sock);
 
-    const totalSessions = Math.max(getActiveSockets(sock).length, 1);
+    const totalSessions = Math.max(localSocks.length, 1);
 
     // Immediately react ✅ and send confirmation message!
     await sock.sendMessage(from, { react: { text: '✅', key: msg.key } }).catch(() => {});
 
     let quotaLine = '';
-    if (!isMasterOwner) {
+    if (!hasMaster) {
       const allChannels = Object.values(data.channels || {});
       const myCount = allChannels.filter(c => {
         const cAddedBy = String(c?.addedBy || '').replace(/[^0-9]/g, '');
@@ -821,18 +853,22 @@ async function arcCommand(sock, from, msg, isOwner, args = [], groupMetadata = n
       quotaLine = `\n┃ 📊 *Usage Quota:* ${myCount}/3 Channels Used`;
     }
 
+    const limitLine = count > 0 ? `${count} Reacts / Post` : `All Sessions (${totalSessions} Local + Cluster)`;
+    const windowLine = boostManager.formatDuration(durationMs);
+
     await sock.sendMessage(from, {
       text:
 `╭━━━〔 ✅ *CHANNEL AUTO-REACT ADDED* 〕━━━┈⊷
 ┃ 📢 *Channel:* *${channelName}*
 ┃ 🆔 *JID:* \`${targetJid}\`
 ┃ ✨ *Emojis:* ${emojisList.join(' ')}
-┃ 🖥️ *Servers:* All ${totalSessions} Cloud Servers
-┃ 🟢 *Status:* Active & Monitoring${quotaLine}
+┃ 🔢 *Reacts Limit:* ${limitLine}
+┃ ⏳ *Spread Time:* ${windowLine}${ttlMs > 0 ? `\n┃ 🕒 *Active For:* ${boostManager.formatDuration(ttlMs)}` : ''}
+┃ 🟢 *Status:* Active (Auto-React Only)${quotaLine}
 ╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷
 
-💡 *Ab is channel me jab bhi koi post hogi:*
-⚡ Tamam connected servers se automatic reactions lag jayenge!
+💡 *Ab is channel me jab bhi nayi post aayegi:*
+⚡ Automatic reactions set time/count ke mutabiq lag jayenge!
 
 🗑️ *Remove Karne Ke Liye:*
 👉 \`.del arc ${canonicalLink}\`
@@ -926,13 +962,20 @@ function formatAdderDisplay(c, ownersData = null) {
   return `👤 ${name} (+${digits})`;
 }
 
-// 2. .arclist - List all monitored channels
+// 2. .arclist - List monitored channels (Master sees all; public sees own added channels)
 async function arclistCommand(sock, from, msg, isMasterOwner = false) {
-  if (!resolveArcMasterOwner(sock, from, msg, isMasterOwner)) {
-    return await denyMasterOnlyArc(sock, from, msg);
-  }
+  const hasMaster = resolveArcMasterOwner(sock, from, msg, isMasterOwner);
   const data = loadArcData();
-  const entries = Object.entries(data.channels || {});
+  const rawSender = msg?.key?.participant || msg?.participant || (msg?.key?.fromMe ? sock?.user?.id : from) || '';
+  const senderDigits = String(rawSender).split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
+
+  const allEntries = Object.entries(data.channels || {});
+  const entries = hasMaster
+    ? allEntries
+    : allEntries.filter(([, c]) => {
+        const cAddedBy = String(c?.addedBy || '').replace(/[^0-9]/g, '');
+        return senderDigits && cAddedBy && (cAddedBy === senderDigits || cAddedBy.endsWith(senderDigits) || senderDigits.endsWith(cAddedBy));
+      });
 
   if (!entries.length) {
     return await sock.sendMessage(from, {
@@ -941,40 +984,28 @@ async function arclistCommand(sock, from, msg, isMasterOwner = false) {
 ┃ 📭 Abhi tak koi channel ARC mein shamil nahi hai.
 ┃
 ┃ 💡 *Add Karne Ka Tarika:*
-┃ 👉 \`.arc add <channel_link> ❤️,🔥 3 5s\`
+┃ 👉 \`.arc <channel_link> ❤️,🔥 50 1h\`
 ╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷`
     }, { quoted: msg });
   }
-
-  const rawSender = msg?.key?.participant || msg?.participant || (msg?.key?.fromMe ? sock?.user?.id : from) || '';
-  const senderDigits = String(rawSender).replace(/[^0-9]/g, '');
 
   let text = `╭━━━〔 📢 *ARC MONITORED CHANNELS (${entries.length})* 〕━━━┈⊷\n`;
   entries.forEach(([jid, c], idx) => {
     const state = c.enabled ? '🟢 Active' : '🔴 Paused';
     const emojis = (c.emojis || []).join(' ') || '❤️';
-    const delay = c.delayStr || `${Math.round((c.delayMs || 5000) / 1000)}s`;
-    const count = c.count === 0 ? 'All Sessions' : `${c.count}x`;
+    const spread = boostManager.formatDuration(c.durationMs || 0);
+    const count = !c.count || c.count === 0 ? 'All' : `${c.count}x`;
 
-    const targetLabel = c.targetName || (c.targetJid ? (c.targetJid.endsWith('@g.us') ? 'WhatsApp Group' : 'Custom Chat') : null);
-    const targetDisplay = targetLabel ? `🎯 Target: *${targetLabel}*` : '🎯 Target: Default (Inbox / Group)';
-    const addedInfo = `\n┃    👤 Added By: ${formatAdderDisplay(c)}`;
-
+    const addedInfo = hasMaster ? `\n┃    👤 Added By: ${formatAdderDisplay(c)}` : '';
     text += `┃\n`;
     text += `┃ ${idx + 1}. *${c.name || 'Channel'}* (${state})\n`;
     text += `┃    🆔 \`${jid}\`\n`;
-    text += `┃    ${targetDisplay}\n`;
-    text += `┃    ✨ React: ${emojis} | 🔢 ${count} | ⏳ ${delay}${addedInfo}\n`;
+    text += `┃    ✨ React: ${emojis} | 🔢 ${count} | ⏳ ${spread}${addedInfo}\n`;
   });
 
-  const myChannelsCount = entries.filter(([_, c]) => {
-    const cAddedBy = String(c?.addedBy || '').replace(/[^0-9]/g, '');
-    return senderDigits && cAddedBy && (cAddedBy === senderDigits || cAddedBy.endsWith(senderDigits) || senderDigits.endsWith(cAddedBy));
-  }).length;
-
   text += `╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷\n\n`;
-  text += `📊 *Aapka Quota:* ${myChannelsCount}/3 Channels Used (Premium Limit: 3)\n`;
-  text += `💡 *Commands:* \`.arc <link>\` | \`.del arc <link>\``;
+  if (!hasMaster) text += `📊 *Aapka Quota:* ${entries.length}/3 Channels Used\n`;
+  text += `💡 *Commands:* \`.arc <link> [emojis] [count] [time]\` | \`.del arc <link>\``;
 
   await sock.sendMessage(from, { text }, { quoted: msg });
 }
@@ -982,9 +1013,9 @@ async function arclistCommand(sock, from, msg, isMasterOwner = false) {
 // 3. .del arc <link|jid> / .arcdel <link|jid> / .delarc <link|jid> - Delete channel from ARC
 async function arcdelCommand(sock, from, msg, isOwner, args = [], skipDedupe = false, isMasterOwner = false) {
   if (!skipDedupe && isDuplicateArcMsg(msg)) return;
-  if (!resolveArcMasterOwner(sock, from, msg, isMasterOwner)) {
-    return await denyMasterOnlyArc(sock, from, msg);
-  }
+  const hasMaster = resolveArcMasterOwner(sock, from, msg, isMasterOwner);
+  const rawSender = msg?.key?.participant || msg?.participant || (msg?.key?.fromMe ? sock?.user?.id : from) || '';
+  const senderDigits = String(rawSender).split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
 
   const raw = args[0] || '';
   if (!raw) return await sock.sendMessage(from, { text: "❌ *Usage:* `.del arc <channel_link>` ya `.arcdel <channel_link>`" }, { quoted: msg });
@@ -1032,6 +1063,14 @@ async function arcdelCommand(sock, from, msg, isOwner, args = [], skipDedupe = f
     return await sock.sendMessage(from, { text: `ℹ️ *Ye channel ARC (Auto-React) list mein nahi mila!*` }, { quoted: msg });
   }
 
+  if (!hasMaster) {
+    const addedByDigits = String(data.channels[targetJid]?.addedBy || '').replace(/[^0-9]/g, '');
+    const ownsChannel = senderDigits && addedByDigits && (addedByDigits === senderDigits || addedByDigits.endsWith(senderDigits) || senderDigits.endsWith(addedByDigits));
+    if (!ownsChannel) {
+      return await denyMasterOnlyArc(sock, from, msg, 'Channel Adder ya Master Owner');
+    }
+  }
+
   const name = data.channels[targetJid].name || targetJid;
   const delInvite = data.channels[targetJid].invite || norm?.code || null;
   if (!data.deletedChannels) data.deletedChannels = {};
@@ -1056,12 +1095,15 @@ async function arcdelCommand(sock, from, msg, isOwner, args = [], skipDedupe = f
 
 // 4. .arcstop <link|all> - Stop auto-reaction
 async function arcstopCommand(sock, from, msg, isOwner, args = [], isMasterOwner = false) {
-  if (!resolveArcMasterOwner(sock, from, msg, isMasterOwner)) return await denyMasterOnlyArc(sock, from, msg);
+  const hasMaster = resolveArcMasterOwner(sock, from, msg, isMasterOwner);
+  const rawSender = msg?.key?.participant || msg?.participant || (msg?.key?.fromMe ? sock?.user?.id : from) || '';
+  const senderDigits = String(rawSender).split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
 
   const target = (args[0] || '').toLowerCase();
   const data = loadArcData();
 
   if (!target || target === 'all') {
+    if (!hasMaster) return await denyMasterOnlyArc(sock, from, msg);
     data.enabled = false;
     Object.keys(data.channels || {}).forEach(k => { data.channels[k].enabled = false; });
     saveArcData(data);
@@ -1081,6 +1123,11 @@ async function arcstopCommand(sock, from, msg, isOwner, args = [], isMasterOwner
   }
 
   if (data.channels?.[targetJid]) {
+    if (!hasMaster) {
+      const addedByDigits = String(data.channels[targetJid]?.addedBy || '').replace(/[^0-9]/g, '');
+      const owns = senderDigits && addedByDigits && (addedByDigits === senderDigits || addedByDigits.endsWith(senderDigits) || senderDigits.endsWith(addedByDigits));
+      if (!owns) return await denyMasterOnlyArc(sock, from, msg, 'Channel Adder ya Master Owner');
+    }
     data.channels[targetJid].enabled = false;
     saveArcData(data);
     return await sock.sendMessage(from, {
@@ -1093,12 +1140,15 @@ async function arcstopCommand(sock, from, msg, isOwner, args = [], isMasterOwner
 
 // 5. .arcstart <link|all> - Resume auto-reaction
 async function arcstartCommand(sock, from, msg, isOwner, args = [], isMasterOwner = false) {
-  if (!resolveArcMasterOwner(sock, from, msg, isMasterOwner)) return await denyMasterOnlyArc(sock, from, msg);
+  const hasMaster = resolveArcMasterOwner(sock, from, msg, isMasterOwner);
+  const rawSender = msg?.key?.participant || msg?.participant || (msg?.key?.fromMe ? sock?.user?.id : from) || '';
+  const senderDigits = String(rawSender).split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
 
   const target = (args[0] || '').toLowerCase();
   const data = loadArcData();
 
   if (!target || target === 'all') {
+    if (!hasMaster) return await denyMasterOnlyArc(sock, from, msg);
     data.enabled = true;
     Object.keys(data.channels || {}).forEach(k => { data.channels[k].enabled = true; });
     saveArcData(data);
@@ -1117,6 +1167,11 @@ async function arcstartCommand(sock, from, msg, isOwner, args = [], isMasterOwne
   }
 
   if (data.channels?.[targetJid]) {
+    if (!hasMaster) {
+      const addedByDigits = String(data.channels[targetJid]?.addedBy || '').replace(/[^0-9]/g, '');
+      const owns = senderDigits && addedByDigits && (addedByDigits === senderDigits || addedByDigits.endsWith(senderDigits) || senderDigits.endsWith(addedByDigits));
+      if (!owns) return await denyMasterOnlyArc(sock, from, msg, 'Channel Adder ya Master Owner');
+    }
     data.channels[targetJid].enabled = true;
     data.enabled = true;
     saveArcData(data);
@@ -2082,6 +2137,111 @@ async function achrCommand(sock, from, msg, isOwner, isMasterOwner, args = [], g
   }, { quoted: msg });
 }
 
+/**
+ * Command: .chconfig / .boostconfig / .boostset
+ * Master Owner customizer for react, vote, follow, arc, and autoreact count + spread time
+ */
+async function chconfigCommand(sock, from, msg, isOwner, args = [], isMasterOwner = false) {
+  if (!resolveArcMasterOwner(sock, from, msg, isMasterOwner)) {
+    return await denyMasterOnlyArc(sock, from, msg);
+  }
+  const sub = String(args[0] || '').toLowerCase().trim();
+  const prefix = '.';
+
+  if (!sub || sub === 'status' || sub === 'show') {
+    return await sock.sendMessage(from, { text: boostManager.formatDashboard(prefix) }, { quoted: msg });
+  }
+
+  if (sub === 'reset' || sub === 'clear' || sub === 'default') {
+    boostManager.resetSettings();
+    try {
+      const uAuto = require('../utils/userChannelAutoReact');
+      const uSet = uAuto.loadSettings();
+      uSet.globalEnabled = true;
+      uAuto.saveSettings(uSet);
+    } catch (_) {}
+    try {
+      require('../utils/clusterSync').broadcastToCluster('sync_boost_settings', { settings: boostManager.loadSettings() }).catch(() => {});
+    } catch (_) {}
+    return await sock.sendMessage(from, { text: '✅ *Saari Boost & Auto-React settings default (All / Instant) par reset ho gayin!*' }, { quoted: msg });
+  }
+
+  const sectionMap = {
+    react: 'react', chreact: 'react',
+    vote: 'vote', chvote: 'vote', voting: 'vote', poll: 'vote',
+    follow: 'follow', chfollow: 'follow', follower: 'follow', followers: 'follow',
+    arc: 'arc',
+    autoreact: 'autoreact', chautoreact: 'autoreact', followed: 'autoreact'
+  };
+  const secKey = sectionMap[sub];
+  if (!secKey) {
+    return await sock.sendMessage(from, { text: boostManager.formatDashboard(prefix) }, { quoted: msg });
+  }
+
+  const rest = args.slice(1);
+  if (!rest.length) {
+    return await sock.sendMessage(from, { text: boostManager.formatDashboard(prefix) }, { quoted: msg });
+  }
+
+  let enabledOverride = null;
+  const cleanTokens = [];
+  for (const t of rest) {
+    const low = t.toLowerCase();
+    if (secKey === 'autoreact' && ['on', 'enable', 'start'].includes(low)) { enabledOverride = true; continue; }
+    if (secKey === 'autoreact' && ['off', 'disable', 'stop'].includes(low)) { enabledOverride = false; continue; }
+    cleanTokens.push(t);
+  }
+
+  const cur = boostManager.getSection(secKey);
+  const parsed = boostManager.extractBoostOverrides(cleanTokens, cur);
+  const patch = {
+    count: parsed.count,
+    durationMs: parsed.durationMs,
+    ...(secKey === 'arc' ? { ttlMs: parsed.ttlMs } : {}),
+    ...(secKey === 'autoreact' && enabledOverride !== null ? { enabled: enabledOverride } : {})
+  };
+  const updated = boostManager.updateSection(secKey, patch);
+
+  if (secKey === 'autoreact' && enabledOverride !== null) {
+    try {
+      const uAuto = require('../utils/userChannelAutoReact');
+      const uSet = uAuto.loadSettings();
+      uSet.globalEnabled = enabledOverride;
+      uAuto.saveSettings(uSet);
+    } catch (_) {}
+  }
+
+  try {
+    require('../utils/clusterSync').broadcastToCluster('sync_boost_settings', { settings: updated }).catch(() => {});
+  } catch (_) {}
+
+  const sec = updated[secKey];
+  return await sock.sendMessage(from, {
+    text:
+`╭━━━〔 ✅ *${secKey.toUpperCase()} SETTINGS UPDATED* 〕━━━┈⊷
+┃ 🔢 *Count Limit:* ${sec.count > 0 ? `${sec.count} per run/post` : 'All Sessions'}
+┃ ⏳ *Time / Spread:* ${boostManager.formatDuration(sec.durationMs)}${secKey === 'arc' && sec.ttlMs > 0 ? `\n┃ 🕒 *ARC Active TTL:* ${boostManager.formatDuration(sec.ttlMs)}` : ''}${secKey === 'autoreact' ? `\n┃ ⚡ *Status:* ${sec.enabled !== false ? '🟢 ON' : '🔴 OFF'}` : ''}
+┃ 🌐 *Cluster Sync:* Main + Mini Bot Updated
+╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷`
+  }, { quoted: msg });
+}
+
+async function booststatusCommand(sock, from, msg, isMasterOwner = false) {
+  if (!resolveArcMasterOwner(sock, from, msg, isMasterOwner)) return await denyMasterOnlyArc(sock, from, msg);
+  return await sock.sendMessage(from, { text: boostManager.formatDashboard('.') }, { quoted: msg });
+}
+
+async function booststopCommand(sock, from, msg, args = [], isMasterOwner = false) {
+  if (!resolveArcMasterOwner(sock, from, msg, isMasterOwner)) return await denyMasterOnlyArc(sock, from, msg);
+  const stoppedLocal = boostManager.stopJobs(args[0] || 'all');
+  try {
+    require('../utils/clusterSync').broadcastToCluster('stop_boost_jobs', { kind: args[0] || 'all' }).catch(() => {});
+  } catch (_) {}
+  return await sock.sendMessage(from, {
+    text: `🛑 *Boost Tasks Stopped:* ${stoppedLocal} local job(s) stopped + remote servers signaled!`
+  }, { quoted: msg });
+}
+
 module.exports = {
   loadArcData,
   saveArcData,
@@ -2115,5 +2275,8 @@ module.exports = {
   gencouponCommand,
   listcouponCommand,
   delcouponCommand,
-  achrCommand
+  achrCommand,
+  chconfigCommand,
+  booststatusCommand,
+  booststopCommand
 };

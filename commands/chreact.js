@@ -21,6 +21,7 @@ const { hmacSign, sha256, aesEncryptGCM } = require('@whiskeysockets/baileys/lib
 const config = require('../config');
 const hub = require('../utils/channelHub');
 const pollStore = require('../utils/pollStore');
+const boostManager = require('../utils/boostManager');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const withTimeout = (promise, ms = 3500) => Promise.race([
@@ -395,58 +396,107 @@ async function executeMultiSessionChannelPollVote(sock, from, msg, target, optio
   // 🛰️ CLUSTER MESH DISPATCH: Broadcast real Channel Poll vote across ALL servers!
   const totalClusterNodes = getClusterServerCount();
   let clusterVotePromise = Promise.resolve([]);
-  try {
-    const clusterSync = require('../utils/clusterSync');
-    clusterVotePromise = clusterSync.broadcastToCluster('chvote', {
-      jid,
-      code: code || null,
-      serverId,
-      optionIndexOrName,
-      selectedOptionName,
-      optionsList,
-      optHashHex,
-      pollResolved: Boolean(optionsList.length > 0),
-      channelName: target.channelName
-    }).catch(e => { console.error('[Cluster Chvote Broadcast Error]:', e.message); return []; });
-  } catch (err) {
-    console.error('[Cluster Chvote Init Error]:', err.message);
+  let clusterSync = null;
+  try { clusterSync = require('../utils/clusterSync'); } catch (_) {}
+
+  const voteSec = boostManager.getSection('vote');
+  const targetCount = target?.boostCount !== undefined ? Number(target.boostCount) : Number(voteSec.count || 0);
+  const voteDurationMs = target?.boostDurationMs !== undefined ? Number(target.boostDurationMs) : Number(voteSec.durationMs || 0);
+
+  const remoteTargets = [];
+  if (clusterSync && typeof clusterSync.getTargetPool === 'function') {
+    const curNode = typeof clusterSync.getCurrentNodeId === 'function' ? clusterSync.getCurrentNodeId() : 'default';
+    for (const [nodeId, url] of Object.entries(clusterSync.getTargetPool() || {})) {
+      if (nodeId !== curNode && url) remoteTargets.push({ nodeId, url });
+    }
+  }
+  const alloc = await boostManager.allocateClusterQuotas({
+    totalCount: targetCount,
+    localCapacity: uniqueSocks.length,
+    remoteTargets,
+    durationMs: voteDurationMs
+  });
+  const localTargets = targetCount > 0 ? uniqueSocks.slice(0, alloc.localQuota) : uniqueSocks;
+
+  const baseVotePayload = {
+    jid,
+    code: code || null,
+    serverId,
+    optionIndexOrName,
+    selectedOptionName,
+    optionsList,
+    optHashHex,
+    pollResolved: Boolean(optionsList.length > 0),
+    channelName: target.channelName
+  };
+
+  if (clusterSync && typeof clusterSync.broadcastAllocatedToCluster === 'function') {
+    clusterVotePromise = clusterSync.broadcastAllocatedToCluster('chvote', baseVotePayload, alloc.remoteQuotas)
+      .catch(e => { console.error('[Cluster Chvote Broadcast Error]:', e.message); return []; });
+  } else if (clusterSync) {
+    clusterVotePromise = clusterSync.broadcastToCluster('chvote', baseVotePayload)
+      .catch(e => { console.error('[Cluster Chvote Broadcast Error]:', e.message); return []; });
+  }
+
+  const sendOneVote = async (s, i) => {
+    if (!s || typeof s.query !== 'function') return false;
+    const sendVoteIq = async () => {
+      const messageId = typeof s.generateMessageTag === 'function' ? s.generateMessageTag() : `${Date.now()}_${i}`;
+      return withTimeout(s.query({
+        tag: 'message',
+        attrs: { to: jid, id: messageId, type: 'poll', server_id: String(serverId) },
+        content: [
+          { tag: 'meta', attrs: { polltype: 'vote' } },
+          { tag: 'votes', attrs: {}, content: votesNode }
+        ]
+      }, 3500), 4000);
+    };
+    try {
+      await sendVoteIq();
+      return true;
+    } catch {
+      try {
+        if (typeof s.subscribeNewsletterUpdates === 'function') {
+          await withTimeout(s.subscribeNewsletterUpdates(jid), 2500).catch(() => {});
+        }
+        await sendVoteIq();
+        return true;
+      } catch {
+        return false;
+      }
+    }
+  };
+
+  if (voteDurationMs > 8000 && jid && /^\d+@newsletter$/.test(jid)) {
+    setImmediate(() => {
+      boostManager.runPacedQueue(localTargets, sendOneVote, {
+        kind: 'chvote',
+        target: jid,
+        channelName: channelName || jid,
+        durationMs: voteDurationMs,
+        minGapMs: 250
+      }).catch(() => {});
+    });
+    await sock.sendMessage(from, { react: { text: '✅', key: msg.key } }).catch(() => {});
+    const styledChannel = toSmallCaps(channelName || 'WhatsApp Channel');
+    const styledOption = toSmallCaps(selectedOptionName || `Option ${optIndex + 1}`);
+    return await sock.sendMessage(from, {
+      text:
+        `🚀 *ᴛɪᴍᴇᴅ ᴠᴏᴛɪɴɢ sᴛᴀʀᴛᴇᴅ!*\n\n` +
+        `🎯 *ᴄʜᴀɴɴᴇʟ:* ${styledChannel}\n` +
+        `📝 *ᴘᴏsᴛ:* ${serverId}\n` +
+        `🗳️ *ᴏᴘᴛɪᴏɴ:* ${styledOption}\n` +
+        `🔢 *ᴛᴀʀɢᴇᴛ ᴠᴏᴛᴇs:* ${targetCount > 0 ? targetCount : alloc.estimatedTotal}\n` +
+        `⏳ *ᴅᴜʀᴀᴛɪᴏɴ:* ${boostManager.formatDuration(voteDurationMs)}\n` +
+        `🖥️ *sᴇʀᴠᴇʀs:* ${1 + alloc.remoteQuotas.length} (${localTargets.length} Local)\n\n` +
+        `📊 \`.booststatus\` | 🛑 \`.booststop\``
+    }, { quoted: msg }).catch(() => {});
   }
 
   if (jid && /^\d+@newsletter$/.test(jid)) {
-    for (let i = 0; i < uniqueSocks.length; i++) {
-      const s = uniqueSocks[i];
-      if (!s || typeof s.query !== 'function') continue;
-
-      const sendVoteIq = async () => {
-        const messageId = typeof s.generateMessageTag === 'function' ? s.generateMessageTag() : `${Date.now()}_${i}`;
-        return withTimeout(s.query({
-          tag: 'message',
-          attrs: {
-            to: jid,
-            id: messageId,
-            type: 'poll',
-            server_id: String(serverId)
-          },
-          content: [
-            { tag: 'meta', attrs: { polltype: 'vote' } },
-            { tag: 'votes', attrs: {}, content: votesNode }
-          ]
-        }, 3500), 4000);
-      };
-
-      try {
-        await sendVoteIq();
-      } catch {
-        // Newly paired bot may not have opened/subscribed to channel yet; warm updates lease and retry once
-        try {
-          if (typeof s.subscribeNewsletterUpdates === 'function') {
-            await withTimeout(s.subscribeNewsletterUpdates(jid), 2500).catch(() => {});
-          }
-          await sendVoteIq().catch(() => {});
-        } catch {}
-      }
-
-      if (i < uniqueSocks.length - 1) {
+    for (let i = 0; i < localTargets.length; i++) {
+      await sendOneVote(localTargets[i], i);
+      if (i < localTargets.length - 1) {
         await sleep(200);
       }
     }
@@ -614,7 +664,7 @@ async function executeMultiSessionPollVote(sock, from, msg, quotedPoll, optionIn
 /**
  * Extracts channel target, post server_id, and custom token from args or quoted message
  */
-function parseTargetAndEmoji(args, msg, defaultEmoji = '❤️') {
+function parseTargetAndEmoji(args, msg, defaultEmoji = '❤️', opts = {}) {
   let rawText = (args || []).join(' ').trim();
   let code = null;
   let jid = null;
@@ -738,6 +788,20 @@ function parseTargetAndEmoji(args, msg, defaultEmoji = '❤️') {
     }
   }
 
+  // Extract count & duration overrides before parsing remaining emoji / option tokens
+  let boostCount;
+  let boostDurationMs;
+  if (rawText) {
+    const extractedBoost = boostManager.extractBoostOverrides(
+      rawText.split(/\s+/).filter(Boolean),
+      {},
+      { skipFirstNumeric: opts.skipFirstNumeric || 0 }
+    );
+    if (extractedBoost.hasExplicitCount) boostCount = extractedBoost.count;
+    if (extractedBoost.hasExplicitDuration) boostDurationMs = extractedBoost.durationMs;
+    rawText = extractedBoost.remainingTokens.join(' ').trim();
+  }
+
   // 5. Check for emoji or option text in remaining text
   let customEmojis = [];
   if (rawText) {
@@ -773,7 +837,9 @@ function parseTargetAndEmoji(args, msg, defaultEmoji = '❤️') {
     hasCustomEmoji: customEmojis.length > 0,
     customOptionText,
     channelName,
-    pollInfo
+    pollInfo,
+    boostCount,
+    boostDurationMs
   };
 }
 
@@ -951,7 +1017,9 @@ async function resolveChannelPost(sock, parsed) {
     hasCustomEmoji: Boolean(hasCustomEmoji),
     customOptionText,
     channelName,
-    pollInfo
+    pollInfo,
+    boostCount: parsed.boostCount,
+    boostDurationMs: parsed.boostDurationMs
   };
 }
 
@@ -1038,46 +1106,100 @@ async function executeMultiSessionReaction(sock, from, msg, target, title = 'CHA
     emojiPool = DEFAULT_REACTION_EMOJIS;
   }
 
-  // 🛰️ CLUSTER MESH DISPATCH: Broadcast reaction across ALL configured cluster servers!
+  // 🛰️ CLUSTER MESH DISPATCH: Broadcast reaction boost across ALL configured cluster servers!
   const totalClusterNodes = getClusterServerCount();
   let clusterReactPromise = Promise.resolve([]);
-  try {
-    const clusterSync = require('../utils/clusterSync');
-    clusterReactPromise = clusterSync.broadcastToCluster('chreact', {
-      jid,
-      code: code || null,
-      serverId,
-      emojiPool,
-      customEmojis,
-      hasCustomEmoji,
-      emoji,
-      channelName: target.channelName
-    }).catch(e => { console.error('[Cluster Chreact Broadcast Error]:', e.message); return []; });
-  } catch (err) {
-    console.error('[Cluster Chreact Init Error]:', err.message);
+  let clusterSync = null;
+  try { clusterSync = require('../utils/clusterSync'); } catch (_) {}
+
+  const reactSec = boostManager.getSection('react');
+  const targetCount = target?.boostCount !== undefined ? Number(target.boostCount) : Number(reactSec.count || 0);
+  const reactDurationMs = target?.boostDurationMs !== undefined ? Number(target.boostDurationMs) : Number(reactSec.durationMs || 0);
+
+  const remoteTargets = [];
+  if (clusterSync && typeof clusterSync.getTargetPool === 'function') {
+    const curNode = typeof clusterSync.getCurrentNodeId === 'function' ? clusterSync.getCurrentNodeId() : 'default';
+    for (const [nodeId, url] of Object.entries(clusterSync.getTargetPool() || {})) {
+      if (nodeId !== curNode && url) remoteTargets.push({ nodeId, url });
+    }
+  }
+  const alloc = await boostManager.allocateClusterQuotas({
+    totalCount: targetCount,
+    localCapacity: uniqueSocks.length,
+    remoteTargets,
+    durationMs: reactDurationMs
+  });
+  const localTargets = targetCount > 0 ? uniqueSocks.slice(0, alloc.localQuota) : uniqueSocks;
+
+  const baseReactPayload = {
+    jid,
+    code: code || null,
+    serverId,
+    emojiPool,
+    customEmojis,
+    hasCustomEmoji,
+    emoji,
+    channelName: target.channelName
+  };
+  if (clusterSync && typeof clusterSync.broadcastAllocatedToCluster === 'function') {
+    clusterReactPromise = clusterSync.broadcastAllocatedToCluster('chreact', baseReactPayload, alloc.remoteQuotas)
+      .catch(e => { console.error('[Cluster Chreact Broadcast Error]:', e.message); return []; });
+  } else if (clusterSync) {
+    clusterReactPromise = clusterSync.broadcastToCluster('chreact', baseReactPayload)
+      .catch(e => { console.error('[Cluster Chreact Broadcast Error]:', e.message); return []; });
   }
 
-  for (let i = 0; i < uniqueSocks.length; i++) {
-    const s = uniqueSocks[i];
+  const sendOneReact = async (s, i) => {
     const reactEmoji = emojiPool[i % emojiPool.length];
-
     try {
       if (typeof s.newsletterReactMessage === 'function') {
         await withTimeout(s.newsletterReactMessage(jid, String(serverId), reactEmoji), 4000);
+        return true;
       }
-    } catch (firstErr) {
+      return false;
+    } catch {
       try {
         if (typeof s.subscribeNewsletterUpdates === 'function') {
           await withTimeout(s.subscribeNewsletterUpdates(jid), 2500).catch(() => {});
         }
         await sleep(250);
         if (typeof s.newsletterReactMessage === 'function') {
-          await withTimeout(s.newsletterReactMessage(jid, String(serverId), reactEmoji), 4000).catch(() => {});
+          await withTimeout(s.newsletterReactMessage(jid, String(serverId), reactEmoji), 4000);
+          return true;
         }
       } catch {}
+      return false;
     }
+  };
 
-    if (i < uniqueSocks.length - 1) {
+  if (reactDurationMs > 8000) {
+    setImmediate(() => {
+      boostManager.runPacedQueue(localTargets, sendOneReact, {
+        kind: 'chreact',
+        target: jid,
+        channelName: channelName || jid,
+        durationMs: reactDurationMs,
+        minGapMs: 250
+      }).catch(() => {});
+    });
+    await sock.sendMessage(from, { react: { text: '✅', key: msg.key } }).catch(() => {});
+    const styledChannel = toSmallCaps(channelName || 'WhatsApp Channel');
+    return await sock.sendMessage(from, {
+      text:
+        `🚀 *ᴛɪᴍᴇᴅ ʀᴇᴀᴄᴛɪᴏɴs sᴛᴀʀᴛᴇᴅ!*\n\n` +
+        `🎯 *ᴄʜᴀɴɴᴇʟ:* ${styledChannel}\n` +
+        `📝 *ᴘᴏsᴛ:* ${serverId}\n` +
+        `😊 *ᴇᴍᴏᴊɪs:* ${emojiPool.join(' ')}\n` +
+        `🔢 *ᴛᴀʀɢᴇᴛ ʀᴇᴀᴄᴛs:* ${targetCount > 0 ? targetCount : alloc.estimatedTotal}\n` +
+        `⏳ *ᴅᴜʀᴀᴛɪᴏɴ:* ${boostManager.formatDuration(reactDurationMs)}\n` +
+        `🖥️ *sᴇʀᴠᴇʀs:* ${1 + alloc.remoteQuotas.length} (${localTargets.length} Local)\n\n` +
+        `📊 \`.booststatus\` | 🛑 \`.booststop\``
+    }, { quoted: msg }).catch(() => {});
+  }
+
+  for (let i = 0; i < localTargets.length; i++) {
+    await sendOneReact(localTargets[i], i);
+    if (i < localTargets.length - 1) {
       await sleep(200);
     }
   }
@@ -1280,7 +1402,7 @@ async function voteCommand(sock, from, msg, args, isOwner, isAdmin, optionNum = 
   }
 
   // Check 2: Did the user provide a Channel post link or reply to a channel post?
-  const parsed = parseTargetAndEmoji(args, msg);
+  const parsed = parseTargetAndEmoji(args, msg, '1', { skipFirstNumeric: 0 });
   if ((parsed.code || parsed.jid) && parsed.serverId) {
     if (canArcRelay) {
       try {
@@ -1299,6 +1421,8 @@ async function voteCommand(sock, from, msg, args, isOwner, isAdmin, optionNum = 
     if (!resolved.ok) {
       return sock.sendMessage(from, { text: `❌ ${resolved.error}` }, { quoted: msg });
     }
+    if (parsed.boostCount !== undefined) resolved.boostCount = parsed.boostCount;
+    if (parsed.boostDurationMs !== undefined) resolved.boostDurationMs = parsed.boostDurationMs;
 
     // Pass custom option text if provided (e.g. .vote1 <link> Assalamualaikum)
     const optArg = parsed.customOptionText || optIndex;
@@ -1352,8 +1476,8 @@ async function chvoteCommand(sock, from, msg, args, isOwner, isAdmin, isPremium 
     return await executeMultiSessionPollVote(sock, from, msg, quotedPoll, optIndex);
   }
 
-  // Check 2: Channel link or context (.vote / .chvote <link> 1 | <opt> <link>)
-  const parsed = parseTargetAndEmoji(args, msg);
+  // Check 2: Channel link or context (.vote / .chvote <link> 1 [count] [time])
+  const parsed = parseTargetAndEmoji(args, msg, '1', { skipFirstNumeric: 1 });
   if ((parsed.code || parsed.jid) && parsed.serverId) {
     if (parsed.customOptionText) {
       optIndexOrName = parsed.customOptionText;
@@ -1379,6 +1503,8 @@ async function chvoteCommand(sock, from, msg, args, isOwner, isAdmin, isPremium 
     if (!resolved.ok) {
       return sock.sendMessage(from, { text: `❌ ${resolved.error}` }, { quoted: msg });
     }
+    if (parsed.boostCount !== undefined) resolved.boostCount = parsed.boostCount;
+    if (parsed.boostDurationMs !== undefined) resolved.boostDurationMs = parsed.boostDurationMs;
 
     return await executeMultiSessionChannelPollVote(sock, from, msg, resolved, optIndexOrName, optIndexOrName, canArcRelay);
   }
