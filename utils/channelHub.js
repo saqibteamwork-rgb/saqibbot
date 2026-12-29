@@ -501,17 +501,33 @@ async function observe(sock, msg) {
 // Fetching posts (link mode + polling)
 // ---------------------------------------------------------------------------
 const bufOf = (c) => (typeof c === 'string' ? Buffer.from(c, 'binary') : Buffer.from(c));
+function decodePlaintextMessage(rawContent) {
+  const { proto } = baileys();
+  try {
+    const m = proto.Message.decode(bufOf(rawContent));
+    if (m && Object.keys(m).length > 0) return m;
+  } catch { /* retry base64 if string */ }
+  if (typeof rawContent === 'string') {
+    try {
+      const m = proto.Message.decode(Buffer.from(rawContent, 'base64'));
+      if (m && Object.keys(m).length > 0) return m;
+    } catch { /* undecodable */ }
+  }
+  return null;
+}
+
 /** Walk a binary node tree and decode every <message> that has a server id. */
 function parseFetched(node) {
   const out = [];
-  const { proto } = baileys();
   const walk = (n) => {
     if (!n || typeof n !== 'object') return;
     if (n.tag === 'message' && n.attrs && (n.attrs.server_id || n.attrs.id)) {
       const entry = { serverId: String(n.attrs.server_id || n.attrs.id), msgId: n.attrs.id || null, ts: toInt(n.attrs.t), message: null, deleted: false };
       const kids = Array.isArray(n.content) ? n.content : [];
       const pt = kids.find((k) => k && k.tag === 'plaintext' && k.content);
-      if (pt) { try { entry.message = proto.Message.decode(bufOf(pt.content)); } catch { /* undecodable */ } }
+      if (pt) {
+        entry.message = decodePlaintextMessage(pt.content);
+      }
       const t = String(n.attrs.type || n.attrs.status || '').toLowerCase();
       if (/revoke|removed|deleted/.test(t) || n.attrs.is_deleted === 'true') entry.deleted = true;
       out.push(entry);

@@ -213,25 +213,33 @@ async function fetchChannelPollDetails(sock, jid, serverId, code = null) {
     return null;
   }
 
-  // 2. Ask cluster peers if any node already saw/cached this poll
-  try {
-    const clusterSync = require('../utils/clusterSync');
-    if (typeof clusterSync.resolvePollFromCluster === 'function') {
-      const cRes = await withTimeout(clusterSync.resolvePollFromCluster(jid, serverId, code), 5000).catch(() => null);
-      if (cRes?.ok && Array.isArray(cRes.options) && cRes.options.length > 0) {
-        pollStore.registerPoll(serverId, { remoteJid: jid, serverId, name: cRes.name || 'Channel Poll', options: cRes.options });
-        return { name: cRes.name || 'Channel Poll', options: cRes.options };
+  // 2 & 3. Run cluster poll lookup and local multi-socket fetch IN PARALLEL so neither stalls the other
+  const clusterLookup = (async () => {
+    try {
+      const clusterSync = require('../utils/clusterSync');
+      if (typeof clusterSync.resolvePollFromCluster === 'function') {
+        const cRes = await withTimeout(clusterSync.resolvePollFromCluster(jid, serverId, code), 7000).catch(() => null);
+        if (cRes?.ok && Array.isArray(cRes.options) && cRes.options.length > 0) {
+          pollStore.registerPoll(serverId, { remoteJid: jid, serverId, name: cRes.name || 'Channel Poll', options: cRes.options });
+          return { name: cRes.name || 'Channel Poll', options: cRes.options };
+        }
       }
-    }
-  } catch {}
+    } catch {}
+    return null;
+  })();
 
-  // 3. Deep multi-socket, multi-page + `since` scan (reaches 2+ day old posts)
-  if (typeof pollStore.fetchAndCacheChannelPoll === 'function') {
-    const deep = await pollStore.fetchAndCacheChannelPoll(getActiveSockets(sock), hub, jid, serverId, withTimeout).catch(() => null);
-    if (deep?.options?.length) return deep;
-  }
+  const localFetch = (typeof pollStore.fetchAndCacheChannelPoll === 'function')
+    ? pollStore.fetchAndCacheChannelPoll(getActiveSockets(sock), hub, jid, serverId, withTimeout).catch(() => null)
+    : Promise.resolve(null);
 
-  return null;
+  const raceWinner = await Promise.race([
+    clusterLookup.then((r) => (r?.options?.length ? r : localFetch)),
+    localFetch.then((r) => (r?.options?.length ? r : clusterLookup))
+  ]).catch(() => null);
+
+  if (raceWinner?.options?.length) return raceWinner;
+  const [cFinal, lFinal] = await Promise.all([clusterLookup, localFetch]).catch(() => [null, null]);
+  return (lFinal?.options?.length ? lFinal : null) || (cFinal?.options?.length ? cFinal : null);
 }
 
 /**
@@ -368,7 +376,7 @@ async function executeMultiSessionChannelPollVote(sock, from, msg, target, optio
     pollName = target.pollInfo.name || pollName;
     optionsList = target.pollInfo.options || [];
   } else if (jid && /^\d+@newsletter$/.test(jid)) {
-    const details = await withTimeout(fetchChannelPollDetails(sock, jid, serverId, code), 12000).catch(() => null);
+    const details = await withTimeout(fetchChannelPollDetails(sock, jid, serverId, code), 18000).catch(() => null);
     if (details) {
       pollName = details.name || pollName;
       optionsList = details.options || [];
@@ -750,16 +758,24 @@ function parseTargetAndEmoji(args, msg, defaultEmoji = '❤️', opts = {}) {
     }
   }
 
-  // Check quoted message text for a channel URL or @newsletter JID
+  // Check quoted message text, preview URLs, interactive buttons, and adReply for a channel URL or @newsletter JID
   if ((!code && !jid) || !serverId) {
-    const quotedText = qUnwrapped?.conversation ||
-      qUnwrapped?.extendedTextMessage?.text ||
-      qUnwrapped?.extendedTextMessage?.canonicalUrl ||
-      qUnwrapped?.extendedTextMessage?.matchedText ||
-      qUnwrapped?.imageMessage?.caption ||
-      qUnwrapped?.videoMessage?.caption ||
-      qUnwrapped?.documentMessage?.caption ||
-      qUnwrapped?.buttonsMessage?.contentText || '';
+    const textCandidates = [
+      qUnwrapped?.conversation,
+      qUnwrapped?.extendedTextMessage?.text,
+      qUnwrapped?.extendedTextMessage?.canonicalUrl,
+      qUnwrapped?.extendedTextMessage?.matchedText,
+      qUnwrapped?.extendedTextMessage?.contextInfo?.externalAdReply?.sourceUrl,
+      qUnwrapped?.imageMessage?.caption,
+      qUnwrapped?.videoMessage?.caption,
+      qUnwrapped?.documentMessage?.caption,
+      qUnwrapped?.buttonsMessage?.contentText,
+      qUnwrapped?.interactiveMessage?.body?.text,
+      ...(qUnwrapped?.interactiveMessage?.nativeFlowMessage?.buttons || []).map((b) => b?.buttonParamsJson),
+      qUnwrapped?.viewOnceMessage?.message?.interactiveMessage?.body?.text,
+      ...(qUnwrapped?.viewOnceMessage?.message?.interactiveMessage?.nativeFlowMessage?.buttons || []).map((b) => b?.buttonParamsJson)
+    ].filter(Boolean);
+    const quotedText = textCandidates.join(' ');
 
     if (quotedText) {
       const qUrlMatch = quotedText.match(/(?:https?:\/\/)?(?:www\.)?whatsapp\.com\/channel\/([A-Za-z0-9_-]{8,})(?:\/([0-9]+))?/i);
@@ -1250,6 +1266,83 @@ function resolveMasterOwnerCheck(sock, from, msg, explicitFlag = false) {
   }
 }
 
+function formatBoostSettingLine(sectionKey) {
+  try {
+    const sec = boostManager.getSection(sectionKey) || {};
+    const cnt = Number(sec.count) > 0 ? `${sec.count}x` : 'All (Max)';
+    const dur = boostManager.formatDuration(sec.durationMs || 0);
+    return `${cnt} | ⏳ ${dur}`;
+  } catch {
+    return 'All (Max) | ⏳ Instant';
+  }
+}
+
+function formatReactUsageMenu(p = '.') {
+  return (
+    `╭━━━〔 📢 *MR SAQIB MD — REACT FULL MENU* 〕━━━┈⊷\n` +
+    `┃ ⚙️ *Default Setting:* ${formatBoostSettingLine('react')}\n` +
+    `┃\n` +
+    `┃ 1️⃣ *Normal / Single React (Link ya Reply):*\n` +
+    `┃ • \`${p}react <link>\` ya \`${p}chreact <link>\` _(Default mix)_\n` +
+    `┃ • \`${p}react <link> ❤️\` ya \`${p}react ❤️ <link>\`\n` +
+    `┃ • \`${p}react <link> ❤️🔥😍👍\` _(Multi-emoji rotation)_\n` +
+    `┃ • Channel post reply par: \`${p}react 🔥\` / \`${p}chreact ❤️🔥\`\n` +
+    `┃ • Chat msg reply par: \`${p}react ❤️\`\n` +
+    `┃\n` +
+    `┃ 2️⃣ *Custom Count (Kitne Reactions):*\n` +
+    `┃ • \`${p}react <link> ❤️ 100\` _(100 reactions)_\n` +
+    `┃ • \`${p}chreact <link> ❤️🔥 250\` _(250 reactions)_\n` +
+    `┃ • \`${p}react <link> ❤️ all\` _(Tamam active bots/cluster)_\n` +
+    `┃\n` +
+    `┃ 3️⃣ *Custom Time Spread (Kitne Time Mein):*\n` +
+    `┃ • \`${p}react <link> ❤️ 100 30m\` _(100 in 30 mins)_\n` +
+    `┃ • \`${p}chreact <link> ❤️🔥 200 1h\` _(200 in 1 hour)_\n` +
+    `┃ • \`${p}react <link> ❤️ 50 45s\` _(50 in 45 secs)_\n` +
+    `┃ • _Time skip karein ya \`0s\`/\`instant\` = Full Speed_\n` +
+    `┃\n` +
+    `┃ 4️⃣ *Auto-React & Settings:*\n` +
+    `┃ • \`${p}arc <link> ❤️🔥 50 1h\` _(Naye posts auto-react)_\n` +
+    `┃ • \`${p}chconfig react 100 1h\` _(Default save karein)_\n` +
+    `┃ • \`${p}booststatus\` | \`${p}booststop\` | \`${p}chconfig\`\n` +
+    `╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷`
+  );
+}
+
+function formatVoteUsageMenu(p = '.', optionNum = null) {
+  const optTag = optionNum ? ` (OPTION ${optionNum})` : ' FULL MENU';
+  const optVal = optionNum || 1;
+  return (
+    `╭━━━〔 🗳️ *MR SAQIB MD — VOTE${optTag}* 〕━━━┈⊷\n` +
+    `┃ ⚙️ *Default Setting:* ${formatBoostSettingLine('vote')}\n` +
+    `┃\n` +
+    `┃ 1️⃣ *Poll Par Reply Karke Vote:*\n` +
+    `┃ • Channel / Group poll par reply: \`${p}vote ${optVal}\` ya \`${p}vote${optVal}\`\n` +
+    `┃ • Shortcut buttons: \`${p}vote1\` \`${p}vote2\` \`${p}vote3\` \`${p}vote4\`\n` +
+    `┃\n` +
+    `┃ 2️⃣ *Channel Link + Option Number ya Naam:*\n` +
+    `┃ • \`${p}vote <link> ${optVal}\` _(Option ${optVal} par)_\n` +
+    `┃ • \`${p}chvote 2 <link>\` _(Option 2 par)_\n` +
+    `┃ • \`${p}vote <link> Yes\` _(Exact option naam se)_\n` +
+    `┃\n` +
+    `┃ 3️⃣ *Custom Vote Count (Kitne Votes):*\n` +
+    `┃ • \`${p}vote <link> ${optVal} 50\` _(50 votes)_\n` +
+    `┃ • \`${p}chvote <link> 2 150\` _(150 votes)_\n` +
+    `┃ • \`${p}vote <link> ${optVal} all\` _(Tamam active bots/cluster)_\n` +
+    `┃\n` +
+    `┃ 4️⃣ *Custom Time Spread (Kitne Time Mein):*\n` +
+    `┃ • \`${p}vote <link> ${optVal} 100 30m\` _(100 votes in 30 mins)_\n` +
+    `┃ • \`${p}chvote <link> 2 200 1h\` _(200 votes in 1 hour)_\n` +
+    `┃ • \`${p}vote <link> ${optVal} 50 90s\` _(50 votes in 90 secs)_\n` +
+    `┃ • _Time skip karein ya \`0s\`/\`instant\` = Full Speed_\n` +
+    `┃\n` +
+    `┃ 5️⃣ *Permanent Settings & Controls:*\n` +
+    `┃ • \`${p}chconfig vote 150 1h\` _(Default vote count & time)_\n` +
+    `┃ • \`${p}chconfig vote all 0s\` _(Wapas instant full speed)_\n` +
+    `┃ • \`${p}booststatus\` | \`${p}booststop\` | \`${p}chconfig\`\n` +
+    `╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷`
+  );
+}
+
 async function chreactCommand(sock, from, msg, args, isOwner, isAdmin, isPremium = false, commandName = 'chreact', isMasterOwner = false, isSessionOwner = false) {
   const resolvedMaster = resolveMasterOwnerCheck(sock, from, msg, isMasterOwner);
   let resolvedPrivileged = Boolean(resolvedMaster || isOwner || isPremium);
@@ -1284,12 +1377,7 @@ async function chreactCommand(sock, from, msg, args, isOwner, isAdmin, isPremium
 
     const p = config.prefix || '.';
     return sock.sendMessage(from, {
-      text: `📢 *MR SAQIB MD — CHANNEL POST REACT*\n\n` +
-            `Channel post par react karein!\n\n` +
-            `📌 *Dono Tarike Working Hain:*\n` +
-            `👉 *${p}chreact <post_link> [emoji]*\n` +
-            `👉 *${p}react <post_link> [emoji]* (ya emoji pehle: *${p}react ❤️ <link>*)\n` +
-            `👉 Ya channel post par reply karke *${p}react ❤️* / *${p}chreact ❤️* likhein!`
+      text: formatReactUsageMenu(p)
     }, { quoted: msg });
   }
 
@@ -1431,14 +1519,7 @@ async function voteCommand(sock, from, msg, args, isOwner, isAdmin, optionNum = 
 
   // Help message if neither poll reply nor channel post was detected
   return sock.sendMessage(from, {
-    text: `🗳️ *MR SAQIB MD — POLL VOTING (OPTION ${optionNum})*\n\n` +
-          `1️⃣ *WhatsApp Channel Poll par Vote:*\n` +
-          `   👉 Channel post ke reply mein: *${config.prefix}vote${optionNum}*\n` +
-          `   👉 Ya link ke saath: *${config.prefix}vote${optionNum} <channel_post_link>*\n` +
-          `   _Tamam bot sessions se channel poll par real vote lag jayega!_\n\n` +
-          `2️⃣ *WhatsApp Group/Chat Poll par Vote:*\n` +
-          `   👉 Poll ke reply mein likhein: *${config.prefix}vote${optionNum}*\n` +
-          `   _Tamam connected bot sessions se instant real vote lag jayega!_`
+    text: formatVoteUsageMenu(config.prefix || '.', optionNum)
   }, { quoted: msg });
 }
 
@@ -1510,11 +1591,7 @@ async function chvoteCommand(sock, from, msg, args, isOwner, isAdmin, isPremium 
   }
 
   return sock.sendMessage(from, {
-    text: `🗳️ *MR SAQIB MD — UNIVERSAL POLL VOTING*\n\n` +
-          `📌 *Dono Commands & Tarike Working Hain:*\n` +
-          `• *${config.prefix}chvote <link> 1* ya *${config.prefix}vote <link> 1*\n` +
-          `• *${config.prefix}vote 2 <link>* ya *${config.prefix}chvote 2 <link>*\n` +
-          `• Ya channel/group poll post par reply karke *${config.prefix}vote 1* / *${config.prefix}chvote 2* likhein!`
+    text: formatVoteUsageMenu(config.prefix || '.')
   }, { quoted: msg });
 }
 

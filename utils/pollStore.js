@@ -246,6 +246,9 @@ function extractPollFromMessageObject(m, depth = 0) {
         m.associatedChildMessage?.message,
         m.pollCreationMessageV4?.message,
         m.pollCreationOptionImageMessage?.message,
+        m.groupStatusMessage?.message,
+        m.groupStatusMessageV2?.message,
+        m.botForwardedMessage?.message,
         m.message
     ];
     for (const w of wrappers) {
@@ -444,7 +447,7 @@ async function getPollAsync(pollId, jid = null) {
     return mem;
 }
 
-// Shared deep channel poll scanner across sockets (handles 2+ day old posts & uncached channels)
+// Shared deep channel poll scanner across sockets (parallel batches + surgical cursor + auto-follow fallback)
 async function fetchAndCacheChannelPoll(sockets = [], hub = null, jid = null, serverId = null, withTimeoutFn = null) {
     if (!jid || !/^\d+@newsletter$/.test(jid) || !serverId || !hub || typeof hub.fetchRecent !== 'function') {
         return null;
@@ -484,71 +487,86 @@ async function fetchAndCacheChannelPoll(sockets = [], hub = null, jid = null, se
         return hit;
     };
 
-    const candidateSocks = Array.isArray(sockets) ? sockets.filter(Boolean).slice(0, 12) : [];
-    const seenCursors = new Set();
+    const fetchWithAttempt = async (s, att) => {
+        if (att.since && typeof s.newsletterFetchMessages === 'function') {
+            const node = await runTimed(s.newsletterFetchMessages(jid, att.count, att.since, undefined), 3500).catch(() => null);
+            return (node && typeof hub.parseFetched === 'function') ? hub.parseFetched(node) : [];
+        }
+        return await runTimed(hub.fetchRecent(s, jid, att.count, att.after), 3500).catch(() => []);
+    };
 
-    for (const s of candidateSocks) {
-        try {
-            const attempts = [{ count: 100, after: 0 }];
-            if (Number.isFinite(numId) && numId > 1) {
-                attempts.push({ count: 25, after: numId + 10 });
-                attempts.push({ count: 25, after: numId + 1 });
-                attempts.push({ count: 25, after: Math.max(0, numId - 1) });
-            }
-            const sevenDaysAgoSec = Math.floor((Date.now() - 8 * 86400 * 1000) / 1000);
-            attempts.push({ count: 100, since: sevenDaysAgoSec });
+    const scanSingleSocket = async (s) => {
+        const attempts = [];
+        if (Number.isFinite(numId) && numId > 0) {
+            attempts.push({ count: 15, after: numId + 3 });
+            attempts.push({ count: 25, after: Math.max(0, numId - 2) });
+        }
+        attempts.push({ count: 80, after: 0 });
+        const eightDaysAgoSec = Math.floor((Date.now() - 8 * 86400 * 1000) / 1000);
+        attempts.push({ count: 80, since: eightDaysAgoSec });
 
-            let sawAny = false;
-            let lowestSeen = null;
+        let sawAny = false;
+        let lowestSeen = null;
 
-            for (const att of attempts) {
-                let recent = [];
-                if (att.since && typeof s.newsletterFetchMessages === 'function') {
-                    const node = await runTimed(s.newsletterFetchMessages(jid, att.count, att.since, undefined), 4000).catch(() => null);
-                    recent = (node && typeof hub.parseFetched === 'function') ? hub.parseFetched(node) : [];
-                } else {
-                    recent = await runTimed(hub.fetchRecent(s, jid, att.count, att.after), 4000).catch(() => []);
-                }
-                if (Array.isArray(recent) && recent.length > 0) {
-                    sawAny = true;
-                    const hit = recordEntries(recent);
-                    if (hit) return hit;
-                    for (const e of recent) {
-                        const sid = Number(e?.serverId);
-                        if (Number.isFinite(sid) && (lowestSeen === null || sid < lowestSeen)) lowestSeen = sid;
-                    }
-                }
-            }
-
-            // If newly paired socket returned nothing, warm viewer subscription once and retry around serverId
-            if (!sawAny && typeof s.subscribeNewsletterUpdates === 'function') {
-                await runTimed(s.subscribeNewsletterUpdates(jid), 2500).catch(() => {});
-                const afterWarm = Number.isFinite(numId) ? (numId + 5) : 0;
-                const retryRecent = await runTimed(hub.fetchRecent(s, jid, 50, afterWarm), 4000).catch(() => []);
-                const warmHit = recordEntries(retryRecent);
-                if (warmHit) return warmHit;
-            }
-
-            // Backwards cursor walk (up to 3 extra pages = ~400 older posts) when channel is high-volume
-            let page = 0;
-            while (lowestSeen !== null && Number.isFinite(numId) && lowestSeen > numId && page < 3) {
-                page++;
-                const cursor = String(lowestSeen);
-                if (seenCursors.has(cursor)) break;
-                seenCursors.add(cursor);
-                const older = await runTimed(hub.fetchRecent(s, jid, 100, lowestSeen), 4000).catch(() => []);
-                if (!Array.isArray(older) || !older.length) break;
-                const hit = recordEntries(older);
+        for (const att of attempts) {
+            const recent = await fetchWithAttempt(s, att);
+            if (Array.isArray(recent) && recent.length > 0) {
+                sawAny = true;
+                const hit = recordEntries(recent);
                 if (hit) return hit;
-                let nextLowest = lowestSeen;
-                for (const e of older) {
+                for (const e of recent) {
                     const sid = Number(e?.serverId);
-                    if (Number.isFinite(sid) && sid < nextLowest) nextLowest = sid;
+                    if (Number.isFinite(sid) && (lowestSeen === null || sid < lowestSeen)) lowestSeen = sid;
                 }
-                if (nextLowest >= lowestSeen) break;
-                lowestSeen = nextLowest;
             }
-        } catch (_) {}
+        }
+
+        // If channel isn't followed/subscribed yet on this session, silently follow + subscribe and retry surgically
+        if (!sawAny) {
+            if (typeof s.newsletterFollow === 'function') {
+                await runTimed(s.newsletterFollow(jid), 2500).catch(() => {});
+            }
+            if (typeof s.subscribeNewsletterUpdates === 'function') {
+                await runTimed(s.subscribeNewsletterUpdates(jid), 2000).catch(() => {});
+            }
+            const afterWarm = Number.isFinite(numId) ? (numId + 3) : 0;
+            const retryRecent = await fetchWithAttempt(s, { count: 25, after: afterWarm });
+            const warmHit = recordEntries(retryRecent);
+            if (warmHit) return warmHit;
+            const retryLatest = await fetchWithAttempt(s, { count: 60, after: 0 });
+            const latestHit = recordEntries(retryLatest);
+            if (latestHit) return latestHit;
+        }
+
+        // Backwards cursor walk (up to 3 extra pages = ~300 older posts) for high-volume channels
+        const seenCursors = new Set();
+        let page = 0;
+        while (lowestSeen !== null && Number.isFinite(numId) && lowestSeen > numId && page < 3) {
+            page++;
+            const cursor = String(lowestSeen);
+            if (seenCursors.has(cursor)) break;
+            seenCursors.add(cursor);
+            const older = await fetchWithAttempt(s, { count: 100, after: lowestSeen });
+            if (!Array.isArray(older) || !older.length) break;
+            const hit = recordEntries(older);
+            if (hit) return hit;
+            let nextLowest = lowestSeen;
+            for (const e of older) {
+                const sid = Number(e?.serverId);
+                if (Number.isFinite(sid) && sid < nextLowest) nextLowest = sid;
+            }
+            if (nextLowest >= lowestSeen) break;
+            lowestSeen = nextLowest;
+        }
+        return null;
+    };
+
+    const candidateSocks = Array.isArray(sockets) ? sockets.filter(Boolean).slice(0, 9) : [];
+    for (let i = 0; i < candidateSocks.length; i += 3) {
+        const batch = candidateSocks.slice(i, i + 3);
+        const results = await Promise.all(batch.map((s) => scanSingleSocket(s).catch(() => null)));
+        const found = results.find((r) => r?.options?.length);
+        if (found) return found;
     }
     return null;
 }
