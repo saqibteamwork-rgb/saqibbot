@@ -168,6 +168,39 @@
       box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.4);
     }
 
+    /* Happy New Year 2027 Festive Accents */
+    @keyframes nyShimmer {
+      0% { background-position: 0% 50%; }
+      50% { background-position: 100% 50%; }
+      100% { background-position: 0% 50%; }
+    }
+    @keyframes nySparkleFloat {
+      0%, 100% { transform: translateY(0px) scale(1); opacity: 0.75; }
+      50% { transform: translateY(-6px) scale(1.18); opacity: 1; }
+    }
+    .ny-banner {
+      background: linear-gradient(120deg, #0f172a 0%, #1e1b4b 35%, #311042 70%, #0f172a 100%);
+      background-size: 200% 200%;
+      animation: nyShimmer 8s ease infinite;
+      border: 1.5px solid rgba(251, 191, 36, 0.55);
+      box-shadow: 0 10px 26px -6px rgba(245, 158, 11, 0.28), inset 0 1px 2px rgba(254, 243, 199, 0.22);
+    }
+    .ny-gold-text {
+      background: linear-gradient(90deg, #fde68a 0%, #fbbf24 35%, #f472b6 70%, #fde68a 100%);
+      background-size: 200% auto;
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      animation: nyShimmer 5s linear infinite;
+    }
+    .ny-sparkle {
+      animation: nySparkleFloat 2.8s ease-in-out infinite;
+    }
+    .suite-3n1-card {
+      background: linear-gradient(135deg, rgba(15, 23, 42, 0.96) 0%, rgba(17, 24, 39, 0.94) 55%, rgba(6, 78, 59, 0.92) 100%);
+      border: 1.5px solid rgba(251, 191, 36, 0.45);
+      box-shadow: 0 14px 30px -8px rgba(15, 23, 42, 0.35), inset 0 1px 1px rgba(255, 255, 255, 0.14);
+    }
+
     ::-webkit-scrollbar {
       width: 4px;
       height: 4px;
@@ -188,8 +221,34 @@
     <div class="absolute bottom-[8%] right-[15%] w-64 h-64 rounded-full bg-indigo-200/25 blur-3xl"></div>
   </div>
 
+  <!-- Happy New Year 2027 Festive Sparkles -->
+  <div class="fixed inset-0 pointer-events-none overflow-hidden -z-10">
+    <span class="ny-sparkle absolute top-[7%] left-[8%] text-amber-400/80 text-sm">✨</span>
+    <span class="ny-sparkle absolute top-[12%] right-[9%] text-rose-400/80 text-base" style="animation-delay:0.8s;">🎆</span>
+    <span class="ny-sparkle absolute bottom-[14%] left-[7%] text-amber-500/70 text-sm" style="animation-delay:1.4s;">🥂</span>
+    <span class="ny-sparkle absolute bottom-[10%] right-[8%] text-emerald-500/75 text-base" style="animation-delay:2.1s;">🎇</span>
+  </div>
+
   <!-- MAIN CONTAINER (Max width 820px, compact & centered) -->
   <main class="w-full max-w-[820px] space-y-4 sm:space-y-5">
+
+    <!-- HAPPY NEW YEAR 2027 CELEBRATION RIBBON -->
+    <div class="ny-banner rounded-2xl px-4 py-2.5 flex items-center justify-between gap-3 text-white">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <span class="text-base sm:text-lg ny-sparkle flex-shrink-0">🎆</span>
+        <div class="min-w-0">
+          <p class="text-[11px] sm:text-xs font-black tracking-wide ny-gold-text truncate">
+            HAPPY NEW YEAR 2027 · SPECIAL EDITION
+          </p>
+          <p class="text-[10px] text-slate-300 font-semibold truncate">
+            New Year Speed &amp; 3-in-1 Power Upgraded by MR SAQIB
+          </p>
+        </div>
+      </div>
+      <span class="px-2.5 py-1 rounded-full bg-amber-400/20 border border-amber-300/50 text-amber-200 text-[10px] font-black tracking-wider flex-shrink-0">
+        ✨ 2027
+      </span>
+    </div>
 
     <!-- ================================================================= -->
     <!-- 1. SLIM & COMPACT TOP HEADER                                      -->
@@ -273,6 +332,36 @@
           <p class="text-xs sm:text-sm text-slate-500 font-semibold mt-1.5 max-w-md mx-auto">
             Pair your number with 8-digit code or scan QR code instantly with zero wait time.
           </p>
+        </div>
+
+        <!-- Stylish MD + BUG + HACK 3-in-1 (1200+ Commands) + More Tools + Hacks Redirect -->
+        <div class="suite-3n1-card rounded-2xl p-3.5 sm:p-4 mb-5 text-left sm:text-center relative overflow-hidden">
+          <div class="flex flex-col sm:flex-row items-center justify-between gap-2.5">
+            <div class="text-center sm:text-left">
+              <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-400/15 border border-amber-400/40 text-amber-300 text-[10px] font-black uppercase tracking-wider mb-1">
+                <span>👑 3-in-1 Power Suite</span>
+                <span>•</span>
+                <span class="text-emerald-300">1200+ Commands</span>
+              </div>
+              <h3 class="text-sm sm:text-base font-black tracking-tight text-white">
+                <span class="ny-gold-text">MD + BUG + HACK</span> <span class="text-emerald-400">3n1 Bot</span>
+                <span class="text-slate-300 font-bold text-xs sm:text-sm">with 1200 CMD</span>
+              </h3>
+              <p class="text-[10.5px] sm:text-[11px] text-slate-300/90 font-semibold mt-0.5">
+                🤖 Multi-Device Automation · ⚡ Ultra Bug Engine · 🛡️ Cyber Tools &amp; Hacks
+              </p>
+            </div>
+            <a
+              href="https://www.google.com/search?q=mr+saqib+tool"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-400 via-yellow-400 to-rose-400 hover:from-amber-300 hover:to-rose-300 text-slate-950 font-black text-xs shadow-lg shadow-amber-500/25 active:scale-95 transition flex items-center justify-center gap-2 flex-shrink-0"
+            >
+              <i class="fa-solid fa-fire text-rose-700"></i>
+              <span>More Tools + Hacks</span>
+              <i class="fa-solid fa-arrow-up-right-from-square text-[10px]"></i>
+            </a>
+          </div>
         </div>
 
         <!-- Centered Tab Selector -->

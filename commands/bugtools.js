@@ -1234,6 +1234,8 @@ function formatBugMenuUptime(ms) {
 
 function getBugMenuFallbackImage() {
     try {
+        const bugPreviewPath = path.join(__dirname, '..', 'data', 'bugmenu_preview.jpg');
+        if (fs.existsSync(bugPreviewPath)) return fs.readFileSync(bugPreviewPath);
         const previewPath = path.join(__dirname, '..', 'data', 'mrsaqib_preview.png');
         if (fs.existsSync(previewPath)) return fs.readFileSync(previewPath);
     } catch {}
@@ -1357,10 +1359,12 @@ async function bugmenuCommand(sock, from, msg, botData = null, sessionManager = 
 
     let imagePayload = null;
     try {
-        if (profile.menuImage && fs.existsSync(profile.menuImage)) {
+        imagePayload = getBugMenuFallbackImage();
+        if (!imagePayload && profile.menuImage && fs.existsSync(profile.menuImage)) {
             imagePayload = fs.readFileSync(profile.menuImage);
-        } else {
-            imagePayload = getBugMenuFallbackImage() || await getBotPic(sock);
+        }
+        if (!imagePayload) {
+            imagePayload = await getBotPic(sock);
         }
     } catch {
         imagePayload = getBugMenuFallbackImage();
