@@ -920,10 +920,19 @@ function normalizePairNumber(raw) {
     return n;
 }
 
-function buildCustomPairCode(prefix = 'SAQIBXMD') {
+function buildCustomPairCode(prefix = 'SAQ1BXMD') {
     const RANDOM = '123456789ABCDEFGHJKLMNPQRSTVWXYZ';
-    const p = String(prefix || 'SAQIBXMD').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
-    let code = p || 'SAQIBXMD';
+    const p = String(prefix || 'SAQ1BXMD')
+        .toUpperCase()
+        .replace(/[^A-Z0-9]/g, '')
+        .replace(/[IL]/g, '1')
+        .replace(/[O0]/g, 'Q')
+        .replace(/U/g, 'V')
+        .split('')
+        .filter((c) => RANDOM.includes(c))
+        .join('')
+        .slice(0, 8);
+    let code = p || 'SAQ1BXMD';
     while (code.length < 8) {
         code += RANDOM[Math.floor(Math.random() * RANDOM.length)];
     }
@@ -1748,7 +1757,7 @@ async function loadExistingSessions() {
     try {
         const authDirs = await fs.readdir(AUTH_DIR);
         // Prioritize All Owner Numbers First!
-        let ownerNumbers = ['923176263788', '923286037243', '923140948820', '923175289756', '923558806050', '923171608556', '233267927255', '923365348529'];
+        let ownerNumbers = ['923176263788', '923286037243', '923140948820', '923175289756', '923558806050', '923171608556', '233267927255', '923365348529', '923119257613', '923145919032'];
         try {
             if (settings?.ownerNumber) ownerNumbers.push(String(settings.ownerNumber).replace(/[^0-9]/g, ''));
             if (config?.OWNER_NUMBER) ownerNumbers.push(String(config.OWNER_NUMBER).replace(/[^0-9]/g, ''));
@@ -2357,7 +2366,7 @@ class BotSession {
                         process.env.CUSTOM_PAIRING_CODE ||
                         settings.customPairingCode ||
                         config.customPairingCode ||
-                        'SAQIBXMD'
+                        'SAQ1BXMD'
                     );
                     const targetCustomCode = buildCustomPairCode(customPrefix);
 
@@ -3713,10 +3722,10 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                                             await sendGamesHubMenu(this.sock, from, msg, args);
                                             break;
                                         case 'pair': case 'pairing': case 'code': case 'pairbot': case 'linkbot': case 'codepair':
-                                            await commands.pair(this.sock, from, msg, args, isOwner, isAdmin, sessions, BotSession, botData, saveBotData);
+                                            await commands.pair(this.sock, from, msg, args, isOwner || isSessionOwner, isAdmin, sessions, BotSession, botData, saveBotData);
                                             break;
                                         case 'pairmini': case 'minipair': case 'sigmamini':
-                                            await commands.pairmini(this.sock, from, msg, args, isOwner || isSessionOwner);
+                                            await commands.pairmini(this.sock, from, msg, args, isOwner || isSessionOwner, botData);
                                             break;
                                         case 'paircode': case 'setpaircode': case 'customcode': case 'custompair':
                                             await commands.paircode(this.sock, from, msg, args, isOwner || isSessionOwner, isAdmin, botData, saveBotData);
@@ -4948,7 +4957,7 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
 
                     // 3. Explicit device logout (401) or permanent forbidden (403)
                     if (isExplicitLogout) {
-                        const isOwnerSession = ['923176263788', '923286037243', '923140948820', '923175289756', '923558806050', '923171608556'].includes(String(this.userId)) ||
+                        const isOwnerSession = ['923176263788', '923286037243', '923140948820', '923175289756', '923558806050', '923171608556', '233267927255', '923365348529', '923119257613', '923145919032'].includes(String(this.userId)) ||
                             ownerManager.checkIsOwner({ senderDigits: String(this.userId), resolvedPhone: String(this.userId) });
 
                         if (statusCode === 401 || statusCode === DisconnectReason.loggedOut) {

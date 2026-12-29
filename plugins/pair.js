@@ -61,6 +61,14 @@ async function sendPairCard(conn, jid, quoted, code) {
     }
 }
 
+function normalizePluginPairPhone(raw) {
+    let n = String(raw || '').trim().replace(/[^0-9]/g, '');
+    if (n.startsWith('00')) n = n.slice(2);
+    else if (n.startsWith('0')) n = '92' + n.slice(1);
+    else if (n.startsWith('3') && n.length === 10) n = '92' + n;
+    return n;
+}
+
 cmd({
     pattern: 'pair',
     alias: ['pairing', 'getpair', 'clonebot'],
@@ -71,7 +79,7 @@ cmd({
     filename: __filename
 }, async (conn, mek, m, { from, q, senderNumber, reply }) => {
     try {
-        const phoneNumber = q ? q.trim().replace(/[^0-9]/g, '') : String(senderNumber || '').replace(/[^0-9]/g, '');
+        const phoneNumber = normalizePluginPairPhone(q || senderNumber);
 
         if (!phoneNumber || phoneNumber.length < 10 || phoneNumber.length > 15) {
             return await reply('❌ Please provide a valid phone number without `+`\nExample: `.pair 92323***`');

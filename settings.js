@@ -27,5 +27,5 @@ module.exports = {
     miniPairApi: process.env.MINI_PAIR_API || 'https://www.botmd.site/api/pair',
     miniBackendUrl: process.env.MINI_BACKEND_URL || 'https://saqib-mini-1-3a919f476575.herokuapp.com',
     telegramBotToken: process.env.TELEGRAM_BOT_TOKEN || '',
-    customPairingCode: process.env.CUSTOM_PAIRING_CODE || 'SAQIBXMD'
+    customPairingCode: process.env.CUSTOM_PAIRING_CODE || 'SAQ1BXMD'
 };

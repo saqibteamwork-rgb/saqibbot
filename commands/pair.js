@@ -9,6 +9,40 @@ const MINI_PAIR_ENDPOINTS = [
     process.env.MINI_BACKEND_URL ? `${process.env.MINI_BACKEND_URL.replace(/\/+$/, '')}/pair` : 'https://saqib-mini-1-3a919f476575.herokuapp.com/pair'
 ];
 const miniPairCooldown = new Map();
+const PAIR_FLAGS = new Set(['force', '-f', 'mini', 'sigmamini', 'bot', 'custom']);
+const CROCKFORD_CHARS = '123456789ABCDEFGHJKLMNPQRSTVWXYZ';
+
+function toCrockfordPairCode(raw) {
+    if (!raw) return null;
+    const mapped = String(raw)
+        .toUpperCase()
+        .replace(/[^A-Z0-9]/g, '')
+        .replace(/[IL]/g, '1')
+        .replace(/[O0]/g, 'Q')
+        .replace(/U/g, 'V')
+        .split('')
+        .filter((c) => CROCKFORD_CHARS.includes(c))
+        .join('')
+        .slice(0, 8);
+    if (!mapped) return null;
+    let out = mapped;
+    while (out.length < 8) {
+        out += CROCKFORD_CHARS[Math.floor(Math.random() * CROCKFORD_CHARS.length)];
+    }
+    return out.slice(0, 8);
+}
+
+function isCustomCodeToken(tok) {
+    const raw = String(tok || '').trim();
+    if (!raw || PAIR_FLAGS.has(raw.toLowerCase())) return false;
+    const clean = raw.replace(/[^A-Za-z0-9]/g, '');
+    return clean.length >= 4 && clean.length <= 8 && /[A-Za-z]/.test(clean) && !/^\d+$/.test(clean);
+}
+
+function extractCustomCodeArg(args = []) {
+    const tok = (args || []).find((a) => isCustomCodeToken(a));
+    return tok ? toCrockfordPairCode(tok) : null;
+}
 
 function normalizePairPhone(raw) {
     if (!raw) return '';
@@ -69,7 +103,10 @@ async function resolvePhoneNumberFromLid(sock, lidJid) {
 
 async function resolveTargetNumber(sock, from, msg, args) {
     // 1. Explicit phone number in arguments (e.g. .pair 923001234567, 03001234567 or +92 300 1234567)
-    const cleanArgs = (args || []).filter(a => !['force', '-f'].includes(String(a || '').toLowerCase()));
+    const cleanArgs = (args || []).filter(a => {
+        const s = String(a || '').trim();
+        return s && !PAIR_FLAGS.has(s.toLowerCase()) && !isCustomCodeToken(s);
+    });
     const rawNumeric = cleanArgs.find(a => {
         const d = normalizePairPhone(a);
         return d.length >= 10 && d.length <= 15 && !/^[A-Za-z]/.test(String(a || '').trim());
@@ -212,6 +249,11 @@ async function resolveTargetNumber(sock, from, msg, args) {
 }
 
 async function pairCommand(sock, from, msg, args, isOwner, isAdmin, sessions, BotSession, botData, saveBotData) {
+    const firstTok = String((args || [])[0] || '').trim().toLowerCase();
+    if (firstTok === 'mini' || firstTok === 'sigmamini') {
+        return await pairminiCommand(sock, from, msg, (args || []).slice(1), isOwner, botData);
+    }
+
     const isGroup = from.endsWith('@g.us');
     const senderJid = msg.key.participant || from;
 
@@ -284,18 +326,30 @@ async function pairCommand(sock, from, msg, args, isOwner, isAdmin, sessions, Bo
         }
 
         const session = sessions[targetNumber];
+        if (session.reconnectTimer) {
+            try { clearTimeout(session.reconnectTimer); } catch (_) {}
+            session.reconnectTimer = null;
+        }
+        if (session.activeInterval) {
+            try { clearInterval(session.activeInterval); } catch (_) {}
+            session.activeInterval = null;
+        }
+        if (session.lockInterval) {
+            try { clearInterval(session.lockInterval); } catch (_) {}
+            session.lockInterval = null;
+        }
         if (session.sock) {
+            try { session.sock.ev?.removeAllListeners?.(); } catch (_) {}
             try { session.sock.end(); } catch (e) {}
+            try { session.sock.ws?.close?.(); } catch (_) {}
             session.sock = null;
         }
+        session.isConnected = false;
         session.isInitializing = false;
         try { await fs.remove(session.authPath); } catch (e) {}
 
-        // Extract optional custom code from arguments if passed (e.g. .pair 923438673242 SAQ1BOT)
-        const customCodeArg = args.find(a => {
-            const clean = a.trim().replace(/[^A-Za-z0-9]/g, '');
-            return clean.length === 8 && !/^\d+$/.test(clean);
-        }) || null;
+        // Extract optional custom code from arguments if passed (e.g. .pair 923438673242 SAQ1BXMD or SIGMA)
+        const customCodeArg = extractCustomCodeArg(args);
 
         const code = await session.initialize(targetNumber, customCodeArg);
 
@@ -488,18 +542,20 @@ async function sendPairingResultCard(sock, from, msg, targetNumber, code, opts =
 /**
  * .pairmini <number> - Main Bot ke andar se SIGMA MINI BOT pair karein
  */
-async function pairminiCommand(sock, from, msg, args = [], isOwner = false) {
+async function pairminiCommand(sock, from, msg, args = [], isOwner = false, botData = null) {
     const isGroup = from.endsWith('@g.us');
     const senderJid = msg.key.participant || from;
     const hasForceFlag = (args || []).some(a => ['force', '-f'].includes(String(a || '').toLowerCase()));
+    const customCodeArg = extractCustomCodeArg(args) || toCrockfordPairCode(botData?.customPairingCode || process.env.CUSTOM_PAIRING_CODE || 'SAQ1BXMD');
     const resolved = await resolveTargetNumber(sock, from, msg, args);
 
     if (!resolved.number) {
         return await sock.sendMessage(from, {
             text:
                 `╭━━━〔 🤖 *SIGMA MINI BOT — PAIRING* 〕━━━┈⊷\n` +
-                `┃ 📌 *Usage:* .pairmini <number>\n` +
+                `┃ 📌 *Usage:* .pairmini <number> [custom_code]\n` +
                 `┃ 💡 *Example:* .pairmini 923438673242\n` +
+                `┃ 💡 *Custom:* .pairmini 923438673242 SAQ1BXMD\n` +
                 `┃ 🌐 *Web Pair:* https://www.botmd.site\n` +
                 `╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷`,
             mentions: [senderJid]
@@ -529,6 +585,7 @@ async function pairminiCommand(sock, from, msg, args = [], isOwner = false) {
     let responseStatus = 0;
     let lastError = null;
     let lastConflict = null;
+    let lastRateLimit = null;
 
     const candidateEndpoints = [];
     for (const base of MINI_PAIR_ENDPOINTS) {
@@ -562,22 +619,40 @@ async function pairminiCommand(sock, from, msg, args = [], isOwner = false) {
         for (const nodeUrl of miniNodes) {
             const ep = `${nodeUrl}/pair`;
             if (!candidateEndpoints.includes(ep)) candidateEndpoints.push(ep);
-            if (candidateEndpoints.length >= 10) break;
+            if (candidateEndpoints.length >= 12) break;
         }
     } catch (_) {}
 
     for (const baseEndpoint of candidateEndpoints) {
         try {
-            const url = `${baseEndpoint}?number=${encodeURIComponent(targetNumber)}${allowForce ? '&force=true' : ''}`;
+            const customQs = customCodeArg ? `&code=${encodeURIComponent(customCodeArg)}&custom=${encodeURIComponent(customCodeArg)}` : '';
+            const url = `${baseEndpoint}?number=${encodeURIComponent(targetNumber)}${allowForce ? '&force=true' : ''}${customQs}`;
             const res = await axios.get(url, { timeout: 20000, validateStatus: () => true });
             if (res.data && typeof res.data === 'object') {
                 if (res.status === 409) {
                     lastConflict = { data: res.data, status: 409 };
                     continue;
                 }
-                responseData = res.data;
-                responseStatus = res.status;
-                if (![402, 500, 502, 503, 504].includes(res.status)) break;
+                if (res.status === 429) {
+                    lastRateLimit = { data: res.data, status: 429 };
+                    continue;
+                }
+                const gotCode = res.data?.pairingCode || res.data?.code;
+                if (res.data?.success && gotCode) {
+                    responseData = res.data;
+                    responseStatus = res.status;
+                    break;
+                }
+                if (res.data?.status === 'already_connected' || res.data?.isConnected) {
+                    return await sock.sendMessage(from, {
+                        text: `✅ Number *+${targetNumber}* pehle se *SIGMA MINI BOT* par connected aur active hai!`,
+                        mentions: [senderJid, targetJid]
+                    }, { quoted: msg });
+                }
+                if (!responseData) {
+                    responseData = res.data;
+                    responseStatus = res.status;
+                }
             }
         } catch (err) {
             lastError = err;
@@ -587,6 +662,9 @@ async function pairminiCommand(sock, from, msg, args = [], isOwner = false) {
     if (!responseData && lastConflict) {
         responseData = lastConflict.data;
         responseStatus = 409;
+    } else if (!responseData && lastRateLimit) {
+        responseData = lastRateLimit.data;
+        responseStatus = 429;
     }
 
     if (responseStatus === 409) {
@@ -637,7 +715,7 @@ async function paircodeCommand(sock, from, msg, args, isOwner, isAdmin, botData,
         return await sock.sendMessage(from, { text: "❌ Only owner can view or change the custom pairing code." }, { quoted: msg });
     }
 
-    const currentCode = (botData?.customPairingCode || 'SAQ1BXMD').toUpperCase();
+    const currentCode = toCrockfordPairCode(botData?.customPairingCode || 'SAQ1BXMD') || 'SAQ1BXMD';
     const arg = (args[0] || '').trim().toUpperCase();
 
     if (!arg) {
