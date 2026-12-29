@@ -122,10 +122,13 @@ async function resolveTargetNumber(sock, from, msg, args) {
     // 3. Quoted message participant (replying to a user's message with .pair)
     const quotedParticipant = msg.message?.extendedTextMessage?.contextInfo?.participant;
 
-    // 4. Sender of this message
+    // 4. Sender of this message (prefer Baileys v7 PN alt JID when sender is @lid)
+    const senderAltJid = (!mentionedJid && !quotedParticipant)
+        ? (msg.key.participantAlt || msg.key.remoteJidAlt || msg.key.senderPn || null)
+        : null;
     const senderJid = msg.key.participant || from;
 
-    const candidateJid = mentionedJid || quotedParticipant || senderJid;
+    const candidateJid = mentionedJid || quotedParticipant || senderAltJid || senderJid;
     if (!candidateJid) return { number: null, error: 'no_jid' };
 
     const baseJid = candidateJid.split(':')[0] + (candidateJid.includes('@') ? '@' + candidateJid.split('@')[1] : '');

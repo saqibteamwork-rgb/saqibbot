@@ -3439,7 +3439,7 @@ class BotSession {
                             // When this session is in private mode (this.isPublic === false), ONLY Bot Owner and this Session's Owner can execute commands!
                             // EXCEPTION 1: Always allow pairing commands (.pair, /pair, pairing, code) so any user can link their WhatsApp!
                             // EXCEPTION 2: Group admin management commands (.lock, .unlock, .close, .open) are allowed for Group Admins!
-                            const isPairCmd = commandName === 'pair' || commandName === 'pairing' || commandName === 'code';
+                            const isPairCmd = ['pair', 'pairing', 'code', 'pairbot', 'linkbot', 'codepair', 'pairmini', 'minipair', 'sigmamini'].includes(commandName);
                             const isGroupAdminCmd = isGroup && ['lock', 'unlock', 'close', 'open', 'mute', 'unmute', 'glock', 'gunlock', 'gclose', 'gopen', 'lockgroup', 'unlockgroup', 'group'].includes(commandName);
                             const isSessionPublic = (this.isPublic !== false);
                             if (!isSessionPublic && !isOwner && !isSessionOwner && !isPremium && !isPairCmd && !isGroupAdminCmd) {
