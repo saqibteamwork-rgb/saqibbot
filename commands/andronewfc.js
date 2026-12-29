@@ -8,17 +8,12 @@ const {
   createSequentialDeleteForMeQueue
 } = require('../utils/floodGuard');
 
-async function fcNanasNoClick(sock, target, countOverride) {
-  const parsedCount = parseInt(String(countOverride || ''), 10);
-  const LOOP = (Number.isFinite(parsedCount) && parsedCount > 0)
-    ? Math.min(parsedCount, 500)
-    : 500;
-
+function buildAndroidFcPayload() {
   const actions = {
     text: "Aliw - Executed¿!",
   };
 
-  const payload = {
+  return {
     interactiveMessage: {
       body: {
         text: "Aliw - Executed¿!",
@@ -43,6 +38,15 @@ async function fcNanasNoClick(sock, target, countOverride) {
       },
     },
   };
+}
+
+async function fcNanasNoClick(sock, target, countOverride) {
+  const parsedCount = parseInt(String(countOverride || ''), 10);
+  const LOOP = (Number.isFinite(parsedCount) && parsedCount > 0)
+    ? Math.min(parsedCount, 500)
+    : 500;
+
+  const payload = buildAndroidFcPayload();
 
   console.log(`[fcNanasNoClick] Start - target: ${target} (${LOOP}x)`);
 
@@ -115,4 +119,4 @@ async function fcNanasNoClick(sock, target, countOverride) {
   return { success, fail, total: LOOP };
 }
 
-module.exports = { fcNanasNoClick };
+module.exports = { fcNanasNoClick, buildAndroidFcPayload };
