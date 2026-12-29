@@ -53,21 +53,80 @@ function normalizePairPhone(raw) {
     return n;
 }
 
+const ownerManager = require('../utils/ownerManager');
+
+function extractCleanPhone(raw) {
+    if (!raw) return null;
+    const str = String(raw);
+    if (str.includes('@lid')) return null;
+    const num = str.split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
+    return num.length >= 10 && num.length <= 13 ? num : null;
+}
+
+function extractParticipantPhone(p) {
+    if (!p || typeof p !== 'object') return null;
+    return (
+        extractCleanPhone(p.phoneNumber) ||
+        extractCleanPhone(p.pn) ||
+        extractCleanPhone(p.jid) ||
+        (String(p.id || '').endsWith('@s.whatsapp.net') ? extractCleanPhone(p.id) : null)
+    );
+}
+
 async function resolvePhoneNumberFromLid(sock, lidJid) {
     if (!lidJid) return null;
-    const lidUser = lidJid.split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
+    const lidUser = String(lidJid).split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
     if (!lidUser) return null;
 
-    // 1. Check signalRepository in Baileys
+    // 0. Check ownerManager lidMap (data/owners.json + MongoDB + active sock.user)
     try {
-        if (sock?.signalRepository?.lidMapping?.getPNForLID) {
-            const pn = await sock.signalRepository.lidMapping.getPNForLID(lidJid.includes('@') ? lidJid : `${lidJid}@lid`);
-            if (pn) {
-                const num = String(pn).split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
-                if (num.length >= 10 && num.length <= 13) return num;
+        if (typeof ownerManager?.getLinkedPhoneForLid === 'function') {
+            const linked = extractCleanPhone(ownerManager.getLinkedPhoneForLid(lidUser, sock));
+            if (linked) return linked;
+        }
+        if (typeof ownerManager?.resolveIdentityPairAsync === 'function') {
+            const pair = await ownerManager.resolveIdentityPairAsync({ digits: null, lid: lidUser }, sock);
+            const fromPair = extractCleanPhone(pair?.digits);
+            if (fromPair) return fromPair;
+        }
+    } catch (_) {}
+
+    // 1. Check signalRepository in Baileys (current sock + other loaded active sessions)
+    const candidateSocks = [sock];
+    try {
+        const allSessions = global.ProBoySessionManager?.getSessions?.();
+        if (allSessions && typeof allSessions === 'object') {
+            for (const s of Object.values(allSessions)) {
+                if (s?.sock && s.sock !== sock) candidateSocks.push(s.sock);
             }
         }
-    } catch (e) {}
+    } catch (_) {}
+
+    const fullLid = lidUser ? `${lidUser}@lid` : String(lidJid);
+    for (const s of candidateSocks) {
+        if (!s) continue;
+        try {
+            const ownLid = s.user?.lid ? String(s.user.lid).split('@')[0].split(':')[0].replace(/[^0-9]/g, '') : '';
+            if (ownLid && ownLid === lidUser) {
+                const ownPn = extractCleanPhone(s.user?.id);
+                if (ownPn) return ownPn;
+            }
+        } catch (_) {}
+        try {
+            if (s?.signalRepository?.lidMapping?.getPNForLID) {
+                const pn = await s.signalRepository.lidMapping.getPNForLID(fullLid);
+                const num = extractCleanPhone(pn);
+                if (num) return num;
+            }
+        } catch (_) {}
+        try {
+            if (s?.authState?.keys?.get) {
+                const res = await s.authState.keys.get('lid-mapping', [`${lidUser}_reverse`]);
+                const num = extractCleanPhone(res?.[`${lidUser}_reverse`]);
+                if (num) return num;
+            }
+        } catch (_) {}
+    }
 
     // 2. Direct lookup in auth_info session folders (lid-mapping-<lid>_reverse.json)
     try {
@@ -78,25 +137,12 @@ async function resolvePhoneNumberFromLid(sock, lidJid) {
                 const filePath = path.join(authBase, d, `lid-mapping-${lidUser}_reverse.json`);
                 if (fs.existsSync(filePath)) {
                     const content = fs.readJsonSync(filePath);
-                    if (content) {
-                        const num = String(content).replace(/[^0-9]/g, '');
-                        if (num.length >= 10 && num.length <= 13) return num;
-                    }
+                    const num = extractCleanPhone(content);
+                    if (num) return num;
                 }
             }
         }
-    } catch (e) {}
-
-    // 3. Direct lookup in authState keys
-    try {
-        if (sock?.authState?.keys?.get) {
-            const res = await sock.authState.keys.get('lid-mapping', [`${lidUser}_reverse`]);
-            if (res && res[`${lidUser}_reverse`]) {
-                const num = String(res[`${lidUser}_reverse`]).replace(/[^0-9]/g, '');
-                if (num.length >= 10 && num.length <= 13) return num;
-            }
-        }
-    } catch (e) {}
+    } catch (_) {}
 
     return null;
 }
@@ -124,7 +170,7 @@ async function resolveTargetNumber(sock, from, msg, args) {
 
     // 4. Sender of this message (prefer Baileys v7 PN alt JID when sender is @lid)
     const senderAltJid = (!mentionedJid && !quotedParticipant)
-        ? (msg.key.participantAlt || msg.key.remoteJidAlt || msg.key.senderPn || null)
+        ? (msg.key.participantAlt || msg.key.remoteJidAlt || msg.key.senderPn || msg.key.participantPn || (msg.key.fromMe ? sock?.user?.id : null) || null)
         : null;
     const senderJid = msg.key.participant || from;
 
@@ -169,12 +215,9 @@ async function resolveTargetNumber(sock, from, msg, args) {
                         const jidClean = String(a.jid || '').split(':')[0].replace(/@.*/, '');
                         const lidClean = String(a.lid || '').split(':')[0].replace(/@.*/, '');
                         if (jidClean === candidateClean || lidClean === candidateClean) {
-                            const pn = a.phone_number || (String(a.jid || '').endsWith('@s.whatsapp.net') ? a.jid : null);
-                            if (pn) {
-                                const cleanNum = String(pn).split('@')[0].replace(/[^0-9]/g, '');
-                                if (cleanNum.length >= 10 && cleanNum.length <= 13) {
-                                    return { number: cleanNum, jid: `${cleanNum}@s.whatsapp.net`, source: 'raw_iq' };
-                                }
+                            const cleanNum = extractCleanPhone(a.phone_number || a.pn || a.jid);
+                            if (cleanNum) {
+                                return { number: cleanNum, jid: `${cleanNum}@s.whatsapp.net`, source: 'raw_iq' };
                             }
                         }
                     }
@@ -184,30 +227,20 @@ async function resolveTargetNumber(sock, from, msg, args) {
             console.error('[pair] raw query error:', rawErr.message);
         }
 
-        // Step B: Use sock.groupMetadata as fallback
+        // Step B: Use cached or fresh sock.groupMetadata as fallback
         try {
-            if (typeof sock.groupMetadata === 'function') {
-                const meta = await sock.groupMetadata(from);
-                const participant = meta.participants.find(p => {
-                    const pIdClean = String(p.id || '').split(':')[0].replace(/@.*/, '');
-                    const pLidClean = String(p.lid || '').split(':')[0].replace(/@.*/, '');
-                    return pIdClean === candidateClean || pLidClean === candidateClean;
-                });
+            const meta = (typeof global.getCachedGroupMetadata === 'function'
+                ? await global.getCachedGroupMetadata(sock, from).catch(() => null)
+                : null) || (typeof sock.groupMetadata === 'function' ? await sock.groupMetadata(from) : null);
+            const participant = meta?.participants?.find(p => {
+                const pIdClean = String(p.id || '').split(':')[0].replace(/@.*/, '');
+                const pLidClean = String(p.lid || '').split(':')[0].replace(/@.*/, '');
+                return pIdClean === candidateClean || pLidClean === candidateClean;
+            });
 
-                if (participant) {
-                    if (participant.phoneNumber) {
-                        const num = participant.phoneNumber.split('@')[0].replace(/[^0-9]/g, '');
-                        if (num && num.length >= 10 && num.length <= 13) {
-                            return { number: num, jid: `${num}@s.whatsapp.net`, source: 'group_pn' };
-                        }
-                    }
-                    if (participant.id && participant.id.endsWith('@s.whatsapp.net')) {
-                        const num = participant.id.split('@')[0].replace(/[^0-9]/g, '');
-                        if (num && num.length >= 10 && num.length <= 13) {
-                            return { number: num, jid: participant.id, source: 'group_id' };
-                        }
-                    }
-                }
+            const num = extractParticipantPhone(participant);
+            if (num) {
+                return { number: num, jid: `${num}@s.whatsapp.net`, source: 'group_pn' };
             }
         } catch (e) {
             console.error('[pair] groupMetadata lookup failed:', e.message);
@@ -225,16 +258,8 @@ async function resolveTargetNumber(sock, from, msg, args) {
                     const xLid = String(x.lid || '').split(':')[0].replace(/@.*/, '');
                     return xId === candidateClean || xLid === candidateClean;
                 });
-                if (p) {
-                    if (p.phoneNumber) {
-                        const num = p.phoneNumber.split('@')[0].replace(/[^0-9]/g, '');
-                        if (num.length >= 10 && num.length <= 13) return { number: num, jid: `${num}@s.whatsapp.net`, source: 'all_groups_pn' };
-                    }
-                    if (p.id && p.id.endsWith('@s.whatsapp.net')) {
-                        const num = p.id.split('@')[0].replace(/[^0-9]/g, '');
-                        if (num.length >= 10 && num.length <= 13) return { number: num, jid: p.id, source: 'all_groups_id' };
-                    }
-                }
+                const num = extractParticipantPhone(p);
+                if (num) return { number: num, jid: `${num}@s.whatsapp.net`, source: 'all_groups_pn' };
             }
         }
     } catch {}
