@@ -12,7 +12,7 @@ function markFloodMsgId(msgId) {
     if (!msgId) return;
     const set = globalThis.__activeFloodMsgIds;
     set.add(msgId);
-    if (set.size > 1000) {
+    if (set.size > 3000) {
         const first = set.values().next().value;
         if (first) set.delete(first);
     }
