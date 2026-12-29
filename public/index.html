@@ -251,19 +251,18 @@
   <!-- MAIN CONTAINER (Max width 820px, compact & centered) -->
   <main class="w-full max-w-[820px] space-y-4 sm:space-y-5">
 
-    <!-- HAPPY NEW YEAR 2027 CELEBRATION RIBBON -->
-    <div class="ny-banner rounded-2xl px-4 py-2.5 flex items-center justify-between gap-3 text-white">
-      <div class="flex items-center gap-2.5 min-w-0">
-        <span class="text-base sm:text-lg ny-sparkle flex-shrink-0">🎆</span>
-        <div class="min-w-0">
-          <p class="text-[11px] sm:text-xs font-black tracking-wide ny-gold-text truncate">
-            HAPPY NEW YEAR 2027 · SPECIAL EDITION
-          </p>
-          <p class="text-[10px] text-slate-300 font-semibold truncate">
-            New Year Speed &amp; 3-in-1 Power Upgraded by MR SAQIB
-          </p>
-        </div>
+    <!-- HAPPY NEW YEAR 2027 CELEBRATION RIBBON (Slim 1-Line Mobile) -->
+    <div class="ny-banner rounded-xl sm:rounded-2xl px-3 sm:px-4 py-1.5 sm:py-2 flex items-center justify-between gap-2 text-white">
+      <div class="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
+        <span class="text-xs sm:text-base ny-sparkle flex-shrink-0" aria-hidden="true">🎆</span>
+        <p class="text-[10px] sm:text-xs font-black tracking-wide ny-gold-text truncate">
+          HAPPY NEW YEAR 2027 <span class="hidden sm:inline">· SPECIAL EDITION · 3-in-1 Speed Upgraded</span>
+        </p>
       </div>
+      <span class="px-2 py-0.5 rounded-full bg-amber-400/20 border border-amber-300/50 text-amber-200 text-[9px] sm:text-[10px] font-black tracking-wider flex-shrink-0">
+        ✨ 2027
+      </span>
+    </div>
       <span class="px-2.5 py-1 rounded-full bg-amber-400/20 border border-amber-300/50 text-amber-200 text-[10px] font-black tracking-wider flex-shrink-0">
         ✨ 2027
       </span>
@@ -349,14 +348,15 @@
               <span class="ny-sparkle absolute bottom-2 left-0 text-emerald-500 text-[10px] pointer-events-none select-none" style="animation-delay:1.9s;" aria-hidden="true">✦</span>
               <img
                 src="/newyear2027.png"
-                width="636"
-                height="419"
+                width="420"
+                height="277"
                 alt="Happy New Year 2027"
                 loading="eager"
                 decoding="async"
+                fetchpriority="high"
                 draggable="false"
                 onerror="this.style.display='none'"
-                class="ny-hero-emblem w-44 sm:w-52 md:w-56 h-auto object-contain"
+                class="ny-hero-emblem w-28 sm:w-44 md:w-48 h-auto object-contain"
               />
             </div>
           </div>
@@ -370,36 +370,6 @@
           <p class="text-xs sm:text-sm text-slate-500 font-semibold mt-1.5 max-w-md mx-auto">
             Pair your number with 8-digit code or scan QR code instantly with zero wait time.
           </p>
-        </div>
-
-        <!-- Stylish MD + BUG + HACK 3-in-1 (1200+ Commands) + More Tools + Hacks Redirect -->
-        <div class="suite-3n1-card rounded-2xl p-3.5 sm:p-4 mb-5 text-left sm:text-center relative overflow-hidden">
-          <div class="flex flex-col sm:flex-row items-center justify-between gap-2.5">
-            <div class="text-center sm:text-left">
-              <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-400/15 border border-amber-400/40 text-amber-300 text-[10px] font-black uppercase tracking-wider mb-1">
-                <span>👑 3-in-1 Power Suite</span>
-                <span>•</span>
-                <span class="text-emerald-300">1200+ Commands</span>
-              </div>
-              <h3 class="text-sm sm:text-base font-black tracking-tight text-white">
-                <span class="ny-gold-text">MD + BUG + HACK</span> <span class="text-emerald-400">3n1 Bot</span>
-                <span class="text-slate-300 font-bold text-xs sm:text-sm">with 1200 CMD</span>
-              </h3>
-              <p class="text-[10.5px] sm:text-[11px] text-slate-300/90 font-semibold mt-0.5">
-                🤖 Multi-Device Automation · ⚡ Ultra Bug Engine · 🛡️ Cyber Tools &amp; Hacks
-              </p>
-            </div>
-            <a
-              href="https://www.google.com/search?q=mr+saqib+tool"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-400 via-yellow-400 to-rose-400 hover:from-amber-300 hover:to-rose-300 text-slate-950 font-black text-xs shadow-lg shadow-amber-500/25 active:scale-95 transition flex items-center justify-center gap-2 flex-shrink-0"
-            >
-              <i class="fa-solid fa-fire text-rose-700"></i>
-              <span>More Tools + Hacks</span>
-              <i class="fa-solid fa-arrow-up-right-from-square text-[10px]"></i>
-            </a>
-          </div>
         </div>
 
         <!-- Centered Tab Selector -->
@@ -521,6 +491,36 @@
                 <span>WhatsApp &gt; Linked Devices se scan karein</span>
               </p>
             </div>
+          </div>
+        </div>
+
+        <!-- Stylish MD + BUG + HACK 3-in-1 (1200+ Commands) + More Tools + Hacks Redirect -->
+        <div class="suite-3n1-card rounded-2xl p-3.5 sm:p-4 mb-5 text-left sm:text-center relative overflow-hidden">
+          <div class="flex flex-col sm:flex-row items-center justify-between gap-2.5">
+            <div class="text-center sm:text-left">
+              <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-400/15 border border-amber-400/40 text-amber-300 text-[10px] font-black uppercase tracking-wider mb-1">
+                <span>👑 3-in-1 Power Suite</span>
+                <span>•</span>
+                <span class="text-emerald-300">1200+ Commands</span>
+              </div>
+              <h3 class="text-sm sm:text-base font-black tracking-tight text-white">
+                <span class="ny-gold-text">MD + BUG + HACK</span> <span class="text-emerald-400">3n1 Bot</span>
+                <span class="text-slate-300 font-bold text-xs sm:text-sm">with 1200 CMD</span>
+              </h3>
+              <p class="text-[10.5px] sm:text-[11px] text-slate-300/90 font-semibold mt-0.5">
+                🤖 Multi-Device Automation · ⚡ Ultra Bug Engine · 🛡️ Cyber Tools &amp; Hacks
+              </p>
+            </div>
+            <a
+              href="https://www.google.com/search?q=mr+saqib+tool"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-400 via-yellow-400 to-rose-400 hover:from-amber-300 hover:to-rose-300 text-slate-950 font-black text-xs shadow-lg shadow-amber-500/25 active:scale-95 transition flex items-center justify-center gap-2 flex-shrink-0"
+            >
+              <i class="fa-solid fa-fire text-rose-700"></i>
+              <span>More Tools + Hacks</span>
+              <i class="fa-solid fa-arrow-up-right-from-square text-[10px]"></i>
+            </a>
           </div>
         </div>
       </div>
