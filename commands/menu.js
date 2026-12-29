@@ -231,7 +231,7 @@ const CATEGORIES = {
         'umrahguide', 'wuduguide', 'zakatguide', 'zikr', 'zikrstart'
     ],
     'OWNER': [
-        'addcoupon', 'addff', 'addft', 'addpm', 'addprem', 'afc', 'afclist', 'ajg', 'ajginfo', 'anti-call',
+        'addcoupon', 'addff', 'addft', 'addpm', 'addprem', 'afc', 'afclist', 'ajg', 'ajginfo', 'androidbug', 'anti-call',
         'autobio', 'backup', 'ban', 'banlist', 'bgmusic', 'blank', 'bothealth', 'botnotice', 'botpause',
         'botresume', 'botstats', 'broadcast', 'broadcast2', 'bug', 'bugmenu', 'bugmini', 'bugmode', 'bugowner', 'bugpublic', 'bugsaqib', 'carsh', 'chstatus', 'countx', 'cpuinfo', 'crash', 'crashgrup',
         'cs', 'delafc', 'delajg', 'delcoupon', 'delcs', 'delff', 'delft', 'delpm', 'delprem', 'delpromo',

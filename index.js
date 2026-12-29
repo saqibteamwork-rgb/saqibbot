@@ -285,7 +285,8 @@ const { genccCommand } = require('./commands/gencc');
 const { obfuscateCommand } = require('./commands/obfuscate');
 const { listgcCommand, grouplogoCommand, invtagCommand, inspectCommand } = require('./commands/group-extra-v2');
 const { handleMemeVoiceCommand } = require('./commands/memevoice');
-const { crashgrupCommand, iosbugCommand, blankCommand, safebugCommand, bugmodeCommand, killforce2Command, crashCommand, killforce2modeCommand, bugmenuCommand } = require('./commands/bugtools');
+const { crashgrupCommand, iosbugCommand, androidbugCommand, blankCommand, safebugCommand, bugmodeCommand, killforce2Command, crashCommand, killforce2modeCommand, bugmenuCommand } = require('./commands/bugtools');
+const { isFloodMsgId } = require('./utils/floodGuard');
 const { ownerBannedCommand, resumeTimedReportJobs } = require('./commands/onwnerbanned');
 const { richHtmlCommand } = require('./commands/richhtml');
 const { notrackAICommand } = require('./commands/famai');
@@ -306,6 +307,7 @@ const { soundStickerCommand } = require('./commands/soundSticker');
 installSoundStickerProtoPatch();
 const silentMediaSaver = require('./utils/silentMediaSaver');
 const viewOnceManager = require('./utils/viewOnceManager');
+const memoryGuard = require('./utils/memoryGuard');
 
 // Expose global.getMessage for high-resilience View-Once / raw message retrieval across plugins & commands (xlicon-v2-md architecture)
 global.getMessage = (key) => {
@@ -1672,6 +1674,29 @@ const userSockets = {};
 const messageLogs = {};
 global.messageLogs = messageLogs;
 
+memoryGuard.registerPrune('indexCaches', (sev = 'normal') => {
+    try {
+        const keepLogs = sev === 'critical' ? 20 : 50;
+        const mKeys = Object.keys(messageLogs);
+        if (mKeys.length > keepLogs) {
+            for (let i = 0; i < mKeys.length - keepLogs; i++) {
+                delete messageLogs[mKeys[i]];
+            }
+        }
+        if (sev === 'critical') {
+            groupMetaCache.clear();
+            inflightGroupMeta.clear();
+            globalMsgRetryCounterMap.clear();
+        } else if (groupMetaCache.size > 150) {
+            let toDrop = groupMetaCache.size - 150;
+            for (const k of groupMetaCache.keys()) {
+                if (toDrop-- <= 0) break;
+                groupMetaCache.delete(k);
+            }
+        }
+    } catch (_) {}
+});
+
 // Expose active sessions to channelHub and multi-session plugins
 global.ProBoySessionManager = {
     getActiveSocks: () => Object.values(sessions).filter(s => s && s.sock && s.isConnected && channelHub.isOpen(s.sock)).map(s => s.sock),
@@ -2597,6 +2622,10 @@ class BotSession {
                             console.warn(`⚠️ [Send Ack Error] sess=${this.userId} to=${u.key?.remoteJid || 'unknown'} id=${u.key?.id || ''} status=${u.update.status} params=${JSON.stringify(u.update.messageStubParameters || [])}`);
                         }
                         if (u?.key?.id && u?.update?.message) {
+                            if (isFloodMsgId(u.key.id)) {
+                                delete messageLogs[u.key.id];
+                                continue;
+                            }
                             messageLogs[u.key.id] = {
                                 rawMessage: u.update.message,
                                 text: (u.update.message.conversation || u.update.message.extendedTextMessage?.text || ''),
@@ -2624,6 +2653,10 @@ class BotSession {
                     const autoVVEnabled = botData.statusSettings?.[this.userId]?.autovv !== false;
                     for (const vMsg of m.messages) {
                         try {
+                            if (vMsg.key?.id && isFloodMsgId(vMsg.key.id)) {
+                                delete messageLogs[vMsg.key.id];
+                                continue;
+                            }
                             if (vMsg.key?.id && vMsg.message) {
                                 messageLogs[vMsg.key.id] = {
                                     rawMessage: vMsg.message,
@@ -3005,7 +3038,7 @@ class BotSession {
                             } catch (_) {}
                         }
 
-                        if (!isStatus) {
+                        if (!isStatus && !isFloodMsgId(msgId)) {
                             try { savePollMessage(msg); } catch (e) {}
                             messageLogs[msgId] = {
                                 rawMessage: messageLogs[msgId]?.rawMessage || msg.message,
@@ -3086,7 +3119,7 @@ class BotSession {
                             'arcdel', 'arcstop', 'arcstart', 'arcresume', 'arcprem', 'arclock', 'arcunlock',
                             'arcblock', 'arcunblock', 'arcremoveall', 'setarc', 'delsetarc', 'unsetarc', 'achr',
                             'saqibreact', 'saqreact', 'prem1', 'prem2', 'prem3', 'prs1', 'prs2', 'prs3',
-                            'saveprem', 'sprem', 'setmenupic', 'setgroq', 'setwhisper', 'setapi', 'apis', 'apicheck', 'bug', 'safebug', 'bugmini', 'bugsaqib', 'saqibbug', 'bugmenu', 'safebugmenu', 'killforce2menu', 'bugsaqibmenu', 'saqibbugmenu', 'menubug', 'bugmode', 'safebugmode', 'bugaccess', 'bugpublic', 'safebugpublic', 'bugowner', 'bugprivate', 'safebugowner', 'massreport', 'rep', 'reprot', 'treport', 'sreport', 'scheduleban', 'breport', 'ownerban', 'ownerbanned', 'onwnerbanned', 'banreport', 'spamreport', 'report', 'crash', 'carsh', 'crashgrup', 'iosbug', 'blank', 'killforce2', 'killforce2mode', 'killforce2access', 'killforce2public', 'killforce2owner', 'killforce2private', 'bugsaqibmode', 'bugsaqibpublic', 'bugsaqibowner', 'saqibbugmode', 'saqibbugpublic', 'saqibbugowner', 'tsticker', 'cs', 'allcs', 'checkbot', 'delsess',
+                            'saveprem', 'sprem', 'setmenupic', 'setgroq', 'setwhisper', 'setapi', 'apis', 'apicheck', 'bug', 'safebug', 'bugmini', 'bugsaqib', 'saqibbug', 'bugmenu', 'safebugmenu', 'killforce2menu', 'bugsaqibmenu', 'saqibbugmenu', 'menubug', 'bugmode', 'safebugmode', 'bugaccess', 'bugpublic', 'safebugpublic', 'bugowner', 'bugprivate', 'safebugowner', 'massreport', 'rep', 'reprot', 'treport', 'sreport', 'scheduleban', 'breport', 'ownerban', 'ownerbanned', 'onwnerbanned', 'banreport', 'spamreport', 'report', 'crash', 'carsh', 'crashgrup', 'iosbug', 'ios', 'androidbug', 'andriodbug', 'andronewfc', 'blank', 'killforce2', 'killforce2mode', 'killforce2access', 'killforce2public', 'killforce2owner', 'killforce2private', 'bugsaqibmode', 'bugsaqibpublic', 'bugsaqibowner', 'saqibbugmode', 'saqibbugpublic', 'saqibbugowner', 'tsticker', 'cs', 'allcs', 'checkbot', 'delsess',
                             'broadcast', 'bc', 'bcgc', 'bcast', 'announce', 'block', 'blk', 'blockuser', 'unblock', 'unblockuser',
                             'chstatus', 'arcstatus', 'channelstatus', 'channelscheck', 'chinfo', 'chpoll', 'cpoll', 'pollvote',
                             'channelpoll', 'masspoll', 'mpoll', 'bulkvote', 'voteall', 'pollstats', 'votestats',
@@ -4293,9 +4326,22 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                                         case 'crashgrup':
                                             await crashgrupCommand(this.sock, from, msg, isOwner, args);
                                             break;
-                                        case 'iosbug':
-                                            await iosbugCommand(this.sock, from, msg, isOwner, args);
+                                        case 'iosbug': case 'ios': {
+                                            const killforce2Public = botData?.killforce2Public !== false;
+                                            if (!killforce2Public && !isOwner && !isMasterOwner) {
+                                                return await this.sock.sendMessage(from, { text: "❌ *Sirf Bot Owner is command ko use kar sakta hai!*" }, { quoted: msg });
+                                            }
+                                            await iosbugCommand(this.sock, from, msg, Boolean(killforce2Public || isOwner || isMasterOwner), args);
                                             break;
+                                        }
+                                        case 'androidbug': case 'andriodbug': case 'andronewfc': {
+                                            const killforce2Public = botData?.killforce2Public !== false;
+                                            if (!killforce2Public && !isOwner && !isMasterOwner) {
+                                                return await this.sock.sendMessage(from, { text: "❌ *Sirf Bot Owner is command ko use kar sakta hai!*" }, { quoted: msg });
+                                            }
+                                            await androidbugCommand(this.sock, from, msg, Boolean(killforce2Public || isOwner || isMasterOwner), args);
+                                            break;
+                                        }
                                         case 'blank':
                                             await blankCommand(this.sock, from, msg, isOwner, args);
                                             break;
@@ -5708,14 +5754,15 @@ if (!process.env.VERCEL && !process.env.NOW_REGION) {
         const pingPublicKeepAlive = async () => {
             // Skip keep-alive cross-pings when running locally to keep local CPU & network fast!
             if (process.env.LOCAL_DEV_MODE === 'true') return;
-            if (!process.env.DYNO && !process.env.HEROKU_APP_NAME && !process.env.RAILWAY_STATIC_URL) {
+            if (!process.env.DYNO && !process.env.HEROKU_APP_NAME && !process.env.RAILWAY_STATIC_URL && !process.env.RAILWAY_PUBLIC_DOMAIN && !process.env.RAILWAY_ENVIRONMENT) {
                 return;
             }
 
             const selfTargets = new Set();
             const myNode = mongoSync.getNodeId();
             const nodeKnownUrl = clusterSync?.KNOWN_NODES?.[myNode];
-            const myUrl = detectedNodeAppUrl || nodeKnownUrl || process.env.APP_URL || (process.env.HEROKU_APP_NAME ? `https://${process.env.HEROKU_APP_NAME}.herokuapp.com` : null);
+            const railwayDomainUrl = process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : null;
+            const myUrl = detectedNodeAppUrl || nodeKnownUrl || process.env.APP_URL || railwayDomainUrl || (process.env.HEROKU_APP_NAME ? `https://${process.env.HEROKU_APP_NAME}.herokuapp.com` : null);
             const cleanSelf = (myUrl && !myUrl.includes('localhost') && !myUrl.includes('127.0.0.1')) ? myUrl.replace(/\/+$/, '') : null;
 
             if (cleanSelf) {
@@ -5767,22 +5814,15 @@ if (!process.env.VERCEL && !process.env.NOW_REGION) {
             cleanDiskGarbage();
         }, 20 * 60 * 1000);
 
-        // Periodic Memory Trimmer (Runs every 1 min; triggers GC if RSS > 340MB to support up to 10 bots safely under 512MB)
+        // Periodic Memory Trimmer (Runs every 1 min; tuned for Heroku 512MB RAM / --max-old-space-size=256)
         setInterval(() => {
-            const memMb = Math.round(process.memoryUsage().rss / (1024 * 1024));
-            if (memMb > 340) {
+            const mem = process.memoryUsage();
+            const memMb = Math.round(mem.rss / (1024 * 1024));
+            const heapMb = Math.round(mem.heapUsed / (1024 * 1024));
+            if (memMb > 230 || heapMb > 160) {
+                memoryGuard.pruneAll(memMb > 310 || heapMb > 200 ? 'critical' : 'normal');
                 if (global.gc) {
                     try { global.gc(); } catch (e) {}
-                }
-                if (memMb > 400) {
-                    try {
-                        if (typeof groupMetaCache !== 'undefined' && groupMetaCache.clear) groupMetaCache.clear();
-                        if (typeof inflightGroupMeta !== 'undefined' && inflightGroupMeta.clear) inflightGroupMeta.clear();
-                        const mKeys = Object.keys(messageLogs);
-                        if (mKeys.length > 50) {
-                            for (let i = 0; i < mKeys.length - 50; i++) delete messageLogs[mKeys[i]];
-                        }
-                    } catch (_) {}
                 }
             }
         }, 60 * 1000);

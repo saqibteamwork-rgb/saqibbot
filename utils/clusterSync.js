@@ -454,7 +454,7 @@ async function handleIncomingClusterAction(body, appLocals = {}) {
                         const r = kind === 'channel'
                             ? await fireChannelWorkers(workers, targetJid, qty, delayRange)
                             : await fireUserWorkers(workers, targetJid, qty, delayRange, realKeys, { block: shouldBlock });
-                        console.log(`[Cluster OwnerReport] ✅ Done ${targetJid}: ok=${r.success || 0}, blocked=${r.blocked || 0}, fail=${r.failed || 0}`);
+                        console.log(`[Cluster OwnerReport] ✅ Done ${targetJid}: ok=${r.success || 0}, unblocked=${r.unblocked || 0}, blocked=${r.blocked || 0}, fail=${r.failed || 0}`);
                     } catch (err) {
                         console.error('[Cluster OwnerReport Background Error]:', err.message);
                     }

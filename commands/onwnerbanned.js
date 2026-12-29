@@ -728,38 +728,97 @@ function getClusterServerCount() {
     return 1;
 }
 
-async function blockTargetOnWorker(ws, targetJid) {
+function canModifyBlockStatus(ws, targetJid) {
     const cleanTarget = String(targetJid || '').trim();
     if (!cleanTarget || cleanTarget.endsWith('@g.us') || cleanTarget.endsWith('@newsletter')) {
-        return { blocked: false, skipped: true };
+        return null;
     }
     if (isProtectedOwnerTarget(cleanTarget)) {
-        return { blocked: false, skipped: true };
+        return null;
     }
     const selfDigits = normalizePhoneDigits(ws?.user?.id || '');
     const targetDigits = normalizePhoneDigits(cleanTarget.split('@')[0].split(':')[0]);
     if (selfDigits && targetDigits && selfDigits === targetDigits) {
-        return { blocked: false, skipped: true };
+        return null;
+    }
+    return cleanTarget;
+}
+
+async function setBlockStatusOnWorker(ws, targetJid, action = 'block') {
+    const cleanTarget = canModifyBlockStatus(ws, targetJid);
+    if (!cleanTarget) {
+        return { ok: false, skipped: true };
     }
 
     try {
         if (typeof blockHelper?.safeUpdateBlockStatus === 'function') {
-            const res = await blockHelper.safeUpdateBlockStatus(ws, cleanTarget, 'block');
-            return { blocked: Boolean(res?.ok), error: res?.error || '' };
+            const res = await blockHelper.safeUpdateBlockStatus(ws, cleanTarget, action);
+            return { ok: Boolean(res?.ok), error: res?.error || '' };
         }
         if (typeof ws?.updateBlockStatus === 'function') {
-            await withTimeout(ws.updateBlockStatus(cleanTarget, 'block'), 6000, 'Block timeout');
-            return { blocked: true, error: '' };
+            await withTimeout(ws.updateBlockStatus(cleanTarget, action), 6000, `${action} timeout`);
+            return { ok: true, error: '' };
         }
     } catch (err) {
-        return { blocked: false, error: err?.message || 'Block failed' };
+        return { ok: false, error: err?.message || `${action} failed` };
     }
-    return { blocked: false, error: 'updateBlockStatus unavailable' };
+    return { ok: false, error: 'updateBlockStatus unavailable' };
+}
+
+async function unblockTargetIfBlockedOnWorker(ws, targetJid) {
+    const cleanTarget = canModifyBlockStatus(ws, targetJid);
+    if (!cleanTarget) {
+        return { unblocked: false, skipped: true };
+    }
+    try {
+        const isBlocked = typeof blockHelper?.isTargetInBlocklist === 'function'
+            ? await blockHelper.isTargetInBlocklist(ws, cleanTarget)
+            : true;
+        if (!isBlocked) {
+            return { unblocked: false, wasBlocked: false };
+        }
+        const res = await setBlockStatusOnWorker(ws, cleanTarget, 'unblock');
+        return { unblocked: Boolean(res?.ok), wasBlocked: true, error: res?.error || '' };
+    } catch (err) {
+        return { unblocked: false, wasBlocked: true, error: err?.message || 'Unblock failed' };
+    }
+}
+
+async function unblockTargetOnAllWorkers(workers, targetJid) {
+    let unblocked = 0;
+    const list = Array.isArray(workers) ? workers : [];
+    const BATCH = 5;
+    for (let i = 0; i < list.length; i += BATCH) {
+        const slice = list.slice(i, i + BATCH);
+        const batchRes = await Promise.allSettled(
+            slice.map((w) => unblockTargetIfBlockedOnWorker(w.sock || w, targetJid))
+        );
+        for (const r of batchRes) {
+            if (r.status === 'fulfilled' && r.value?.unblocked) {
+                unblocked++;
+            }
+        }
+        if (i + BATCH < list.length) await sleep(250);
+    }
+    if (unblocked > 0) {
+        await sleep(450);
+    }
+    return unblocked;
 }
 
 async function fireUserWorkers(workers, targetJid, perWorker = 1, delayRange = { min: 1200, max: 2500 }, realKeys = null, options = {}) {
     const shouldBlock = options?.block !== false;
+    const unblockFirst = shouldBlock && options?.unblockFirst !== false;
     const blockedAccounts = options?.blockedAccounts instanceof Set ? options.blockedAccounts : null;
+
+    let unblocked = 0;
+    if (unblockFirst && (workers || []).length > 0) {
+        unblocked = await unblockTargetOnAllWorkers(workers, targetJid);
+        if (unblocked > 0 && blockedAccounts) {
+            blockedAccounts.clear();
+        }
+    }
+
     const results = [];
     for (let i = 0; i < (workers || []).length; i++) {
         const w = workers[i];
@@ -771,8 +830,8 @@ async function fireUserWorkers(workers, targetJid, perWorker = 1, delayRange = {
         let blocked = false;
         let blockError = '';
         if (shouldBlock && (!blockedAccounts || !blockedAccounts.has(acct))) {
-            const blk = await blockTargetOnWorker(ws, targetJid);
-            blocked = Boolean(blk?.blocked);
+            const blk = await setBlockStatusOnWorker(ws, targetJid, 'block');
+            blocked = Boolean(blk?.ok);
             blockError = blk?.error || '';
             if (blocked && blockedAccounts) blockedAccounts.add(acct);
         }
@@ -783,7 +842,7 @@ async function fireUserWorkers(workers, targetJid, perWorker = 1, delayRange = {
     const failed = results.reduce((acc, r) => acc + r.fail, 0);
     const blocked = results.filter((r) => r.blocked).length;
     const blockFailed = results.filter((r) => shouldBlock && !r.blocked && r.blockError).length;
-    return { success, failed, blocked, blockFailed, total: success + failed, results };
+    return { success, failed, unblocked, blocked, blockFailed, total: success + failed, results };
 }
 
 async function fireChannelWorkers(workers, channelJid, perWorker = 1, delayRange = { min: 1200, max: 2500 }) {
@@ -850,6 +909,7 @@ async function fireReportFleet({ kind = 'user', target, quantity = null, delayMs
         name: 'Main',
         ok: localRes.success > 0 || localRes.blocked > 0 || localRes.failed === 0,
         success: localRes.success,
+        unblocked: localRes.unblocked || 0,
         blocked: localRes.blocked || 0,
         total: localRes.total,
         error: localRes.results.find((r) => r.lastError)?.lastError || ''
@@ -901,6 +961,7 @@ async function fireReportFleet({ kind = 'user', target, quantity = null, delayMs
     return {
         success: totalSuccess,
         failed: totalFailed,
+        unblocked: localRes.unblocked || 0,
         blocked: localRes.blocked || 0,
         blockFailed: localRes.blockFailed || 0,
         total: totalSuccess + totalFailed,
@@ -1281,7 +1342,7 @@ async function ownerBannedCommand(sock, from, msg, isOwner, args = [], isMasterO
     const lines = (fleet.servers || [])
         .filter((s) => !s.queued)
         .slice(0, 12)
-        .map((s) => `• ${s.name}: ✅ ${s.success}/${s.total}${s.blocked ? ` · 🚫 ${s.blocked}` : ''}${s.ok ? '' : (s.error ? ` (${String(s.error).slice(0, 35)})` : '')}`)
+        .map((s) => `• ${s.name}: ✅ ${s.success}/${s.total}${s.unblocked ? ` · 🔓 ${s.unblocked}` : ''}${s.blocked ? ` · 🚫 ${s.blocked}` : ''}${s.ok ? '' : (s.error ? ` (${String(s.error).slice(0, 35)})` : '')}`)
         .join('\n');
 
     await sock.sendMessage(from, { react: { text: (fleet.success > 0 || fleet.blocked > 0 || fleet.queuedNodes > 0) ? '✅' : '⚠️', key: msg.key } }).catch(() => {});
@@ -1291,7 +1352,7 @@ async function ownerBannedCommand(sock, from, msg, isOwner, args = [], isMasterO
             `📊 *ᴅᴇᴛᴀɪʟs:*\n` +
             `🆔 *ᴛᴀsᴋ:* \`${taskId}\` (${sec}s)\n` +
             `🎯 *ᴛᴀʀɢᴇᴛ:* ${isChannelInput ? resolvedTarget : '+' + targetShow}\n` +
-            `✔️ *ʟᴏᴄᴀʟ ʀᴇᴘᴏʀᴛs:* ${fleet.success}${shouldBlock ? ` | 🚫 *ʙʟᴏᴄᴋᴇᴅ:* ${fleet.blocked || 0}` : ''} | ✖️ *ғᴀɪʟ:* ${fleet.failed}\n` +
+            `✔️ *ʟᴏᴄᴀʟ ʀᴇᴘᴏʀᴛs:* ${fleet.success}${fleet.unblocked ? ` | 🔓 *ᴜɴʙʟᴏᴄᴋᴇᴅ:* ${fleet.unblocked}` : ''}${shouldBlock ? ` | 🚫 *ʙʟᴏᴄᴋᴇᴅ:* ${fleet.blocked || 0}` : ''} | ✖️ *ғᴀɪʟ:* ${fleet.failed}\n` +
             `📱 *ᴛᴏᴛᴀʟ ʙᴏᴛs ᴅɪsᴘᴀᴛᴄʜᴇᴅ:* *${totalBots}* (${fleet.workersCount || workers.length} Local + ${fleet.queuedWorkers || 0} Cluster)\n` +
             `🖥️ 🌐 *${dispatchedTotal}/${fleet.totalClusterNodes || 1} sᴇʀᴠᴇʀs ᴅɪsᴘᴀᴛᴄʜᴇᴅ*\n` +
             `${lines ? `\n${lines}\n` : ''}\n` +
