@@ -4261,7 +4261,7 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                                             await handleMemeVoiceCommand(this.sock, from, msg, command);
                                             break;
                                         case 'bugmenu': case 'menubug': case 'safebugmenu': case 'killforce2menu': case 'bugsaqibmenu': case 'saqibbugmenu':
-                                            await bugmenuCommand(this.sock, from, msg, botData);
+                                            await bugmenuCommand(this.sock, from, msg, botData, this, BOT_START_TIME);
                                             break;
                                         case 'bug': case 'safebug': case 'bugmini': {
                                             const bugPublic = botData?.bugPublic !== false;

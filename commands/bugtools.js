@@ -8,12 +8,17 @@
  * ============================================================================
  */
 
+const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { jidNormalizedUser, generateWAMessageFromContent } = require('@whiskeysockets/baileys');
 const { blank, IosCrashParsing, iosinVisFC3, crashgrup } = require('../lib/famofc');
 const ownerManager = require('../utils/ownerManager');
 const settings = require('../settings');
+const { STYLES } = require('./menuStyles');
+const { getEffectiveProfile } = require('./customProfile');
+const { getBotPic } = require('../lib/botpic');
 
 function normalizeTargetNumber(rawDigits) {
     let d = String(rawDigits || '').replace(/[^0-9]/g, '');
@@ -1030,73 +1035,175 @@ async function killforce2modeCommand(sock, from, msg, isOwner, args = [], botDat
     });
 }
 
-async function bugmenuCommand(sock, from, msg, botData = null) {
-    const bugStatus = botData?.bugPublic !== false ? '🌍 Everyone (Public)' : '🔒 Owner Only';
-    const kf2Status = botData?.killforce2Public !== false ? '🌍 Everyone (Public)' : '🔒 Owner Only';
+function formatBugMenuUptime(ms) {
+    const totalSec = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+    const days = Math.floor(totalSec / 86400);
+    const hours = Math.floor((totalSec % 86400) / 3600);
+    const minutes = Math.floor((totalSec % 3600) / 60);
+    const seconds = totalSec % 60;
+    const parts = [];
+    if (days > 0) parts.push(`${days}d`);
+    if (hours > 0) parts.push(`${hours}h`);
+    if (minutes > 0) parts.push(`${minutes}m`);
+    parts.push(`${seconds}s`);
+    return parts.join(' ');
+}
 
-    const menuText =
-`╭━━━〔 🛡️ ${toSansBold('MINI & ULTRA BUG MENU')} 🛡️ 〕━━━┈⊷
-┃ 📊 *Live Access Status:*
-┃ • 🐞 *MINI BUG* (*.bug* / *.safebug* / *.bugmini*) : ${bugStatus} *(Default 5x, max 10)*
-┃ • ⚡ *ULTRA BUG* (*.killforce2* / *.bugsaqib* / *.saqibbug*) : ${kf2Status} *(Default 50x, har 10 par 2s delay)*
-┃ • 💥 *CRASH HARD* (*.crash* / *.carsh*) : ${kf2Status} *(Default 100x, DelayHardOld)*
-╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷
+function getBugMenuFallbackImage() {
+    try {
+        const previewPath = path.join(__dirname, '..', 'data', 'mrsaqib_preview.png');
+        if (fs.existsSync(previewPath)) return fs.readFileSync(previewPath);
+    } catch {}
+    return null;
+}
 
-╭━━━〔 🐞 *1. MINI BUG (.BUG / .BUGMINI) IN GROUP (GC)* 〕━━━┈⊷
-┃ _(Light / Mini level — GC testing ke liye)_
-┃ 1️⃣ *Current Group (Default 5x):*
-┃    • *.bug*  ya  *.safebug*  ya  *.bugmini*
-┃ 2️⃣ *Custom Count (1 se 10 tak):*
-┃    • *.bug 3*  ya  *.bugmini 10*
-┃ 3️⃣ *Explicit Current Group Force:*
-┃    • *.bug gc*  ya  *.bugmini gc 5*
-┃ 4️⃣ *Group Invite Link se (Bahir se GC par):*
-┃    • *.bugmini https://chat.whatsapp.com/XXXX 5*
-┃ 5️⃣ *Direct Group JID se:*
-┃    • *.bug 1203634xxxxx@g.us 5*
-╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷
-
-╭━━━〔 ⚡ *2. ULTRA BUG (.KILLFORCE2 / .SAQIBBUG) IN INBOX (DM)* 〕━━━┈⊷
-┃ _(High / Ultra level — Call + Order Hybrid, 50x, har 10 ke baad 2s delay)_
-┃ 1️⃣ *Direct Inbox ke andar:*
-┃    • *.killforce2* / *.saqibbug* (50x)  ya  *.saqibbug 20*
-┃ 2️⃣ *Number se (Pipe syntax):*
-┃    • *.saqibbug 923001234567|50*
-┃    • *.killforce2 03001234567|20*
-┃ 3️⃣ *Number se (Space syntax):*
-┃    • *.saqibbug 923001234567* (50x)
-┃    • *.bugsaqib 923001234567 30* (30x)
-┃ 4️⃣ *Group mein Tag (@mention) karke:*
-┃    • *.saqibbug @user*  ya  *.killforce2 @user 25*
-┃ 5️⃣ *Kisi ke Message par Reply karke:*
-┃    • Reply + *.saqibbug inbox*  ya  *.killforce2 inbox 20*
-┃    _(Note: *dm 20* bhi kaam karta hai)_
-╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷
-
-╭━━━〔 ⚡ *3. ULTRA BUG (.KILLFORCE2 / .SAQIBBUG) IN GROUP (GC)* 〕━━━┈⊷
-┃ 1️⃣ *Group ke andar (Default 50x):*
-┃    • *.killforce2*  ya  *.saqibbug*
-┃ 2️⃣ *Custom Count (1-50):*
-┃    • *.saqibbug 20*  ya  *.killforce2 gc 30*
-┃ 3️⃣ *Group Link se:*
-┃    • *.saqibbug https://chat.whatsapp.com/XXXX 5*
-┃ 4️⃣ *Group JID se:*
-┃    • *.killforce2 1203634xxxxx@g.us 5*
-╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷
-
-╭━━━〔 🔐 *4. ACCESS MODE (OWNER ONLY)* 〕━━━┈⊷
-┃ • *.bugpublic* / *.bugowner* / *.bugmode*
-┃ • *.killforce2public* / *.killforce2owner* / *.killforce2mode*
-┃ • *.saqibbugpublic* / *.saqibbugowner* / *.saqibbugmode*
-┃
-┃ 💥 *5. CRASH HARD (.CRASH / .CARSH — DEFAULT 100x):*
-┃ • *.crash*  ya  *.carsh* *(Current chat/GC mein 100x)*
-┃ • *.crash 50*  /  *.crash <number>*  /  *.crash <number> 50*
-╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷
-⚡ *Powered by MR SAQIB MD*`;
-
+async function bugmenuCommand(sock, from, msg, botData = null, sessionManager = null, botStartTime = null) {
     await sock.sendMessage(from, { react: { text: '🛡️', key: msg.key } }).catch(() => {});
-    await sock.sendMessage(from, { text: menuText }, { quoted: msg });
+
+    const bugPublic = botData?.bugPublic !== false;
+    const kf2Public = botData?.killforce2Public !== false;
+    const bugStatus = bugPublic ? 'Public 🌍' : 'Owner Only 🔒';
+    const kf2Status = kf2Public ? 'Public 🌍' : 'Owner Only 🔒';
+
+    const profile = getEffectiveProfile(botData, sessionManager?.userId);
+    const styleId = (profile.menuStyle >= 1 && profile.menuStyle <= 12) ? profile.menuStyle : 1;
+    const activeStyle = STYLES[styleId] || STYLES[1];
+
+    const userName = (msg?.pushName || 'User').replace(/[*_~`]/g, '').trim() || 'User';
+    const ownerDisplay = profile.ownerName || settings.ownerName || 'SALU x MR SAQIB';
+    const uptimeMs = botStartTime ? Math.max(0, Date.now() - botStartTime) : (process.uptime() * 1000);
+    const now = new Date();
+    const dateStr = now.toLocaleDateString('en-PK', { timeZone: 'Asia/Karachi', day: '2-digit', month: 'short', year: 'numeric' });
+    const usedMem = Math.round(process.memoryUsage().rss / 1024 / 1024);
+    const totalMem = Math.round(os.totalmem() / 1024 / 1024);
+
+    const bugBoxes = [
+        {
+            title: 'MINI BUG (GC SAFE)',
+            cmds: [
+                'bug (default 5x / reply)',
+                'bug <count> (1-10)',
+                'bug gc <count>',
+                'safebug / .bugmini',
+                'bugmini <link/jid> 5'
+            ]
+        },
+        {
+            title: 'SAQIBxSALU ULTRA BUG',
+            cmds: [
+                'saqibbug <num>|<count>',
+                'killforce2 <num>|<count>',
+                'bugsaqib <num>|<count>',
+                'saqibbug @user <count>',
+                'saqibbug inbox <count>',
+                'saqibbug <gc-link> 5'
+            ]
+        },
+        {
+            title: 'NATIVE CALL REQ & MODES',
+            cmds: [
+                'saqibbug callreq <num>',
+                'saqibbug call <num>',
+                'saqibbug order <num>',
+                'saqibbug hard <num>'
+            ]
+        },
+        {
+            title: 'CRASH HARD & DEVICE BUGS',
+            cmds: [
+                'crash <num>|<count>',
+                'carsh <num>|<count>',
+                'crashgrup <num>|<cycles>',
+                'iosbug <num>|<cycles>',
+                'blank <num>|<cycles>'
+            ]
+        },
+        {
+            title: 'ACCESS & OWNER SETTINGS',
+            cmds: [
+                'bugpublic / .bugowner',
+                'bugmode',
+                'saqibbugpublic / .saqibbugowner',
+                'killforce2public / .killforce2owner',
+                'bugmenu / .saqibbugmenu'
+            ]
+        }
+    ];
+
+    const totalBugCmds = bugBoxes.reduce((acc, box) => acc + box.cmds.length, 0);
+    const profileData = {
+        botName: 'SALUxSAQIB BUG',
+        userName,
+        ownerName: ownerDisplay
+    };
+    const statsData = {
+        dateStr,
+        runtimeStr: formatBugMenuUptime(uptimeMs),
+        isPublic: bugPublic && kf2Public,
+        usedMem,
+        totalMem,
+        totalCommands: totalBugCmds
+    };
+
+    const headerText = activeStyle.makeHeader(profileData, statsData);
+    const liveStatusBlock =
+        `╭───〔 🛡️ ${toSansBold('LIVE BUG ACCESS')} 〕───┈⊷\n` +
+        `┃ 🐞 ${toSansBold('Mini Bug')}: _${bugStatus}_ (Default 5x, max 10)\n` +
+        `┃ ⚡ ${toSansBold('Ultra Bug')}: _${kf2Status}_ (50x, har 10 par 2s)\n` +
+        `┃ 📞 ${toSansBold('Safe Call')}: _.saqibbug callreq_ (Native Call)\n` +
+        `╰━━━━━━━━━━━━━━━━━━┈⊷\n\n`;
+
+    const bodyBoxes = bugBoxes.map(b => activeStyle.makeBox(b.title, b.cmds)).join('');
+    const footerText = activeStyle.makeFooter({
+        botName: 'SALUxSAQIB BUG',
+        ownerName: 'SALUxSAQIB'
+    });
+
+    const menuText = `${headerText}${liveStatusBlock}${bodyBoxes}${footerText}`.trim();
+
+    const channelContext = {
+        forwardingScore: 999,
+        isForwarded: true,
+        forwardedNewsletterMessageInfo: {
+            newsletterJid: settings.newsletterJid || '120363431913895899@newsletter',
+            newsletterName: '✦ SALUxSAQIB BUG ✦',
+            serverMessageId: -1
+        }
+    };
+
+    let imagePayload = null;
+    try {
+        if (profile.menuImage && fs.existsSync(profile.menuImage)) {
+            imagePayload = fs.readFileSync(profile.menuImage);
+        } else {
+            imagePayload = getBugMenuFallbackImage() || await getBotPic(sock);
+        }
+    } catch {
+        imagePayload = getBugMenuFallbackImage();
+    }
+
+    if (imagePayload) {
+        let timerId;
+        try {
+            await Promise.race([
+                sock.sendMessage(from, {
+                    image: imagePayload,
+                    caption: menuText,
+                    contextInfo: channelContext
+                }, { quoted: msg }),
+                new Promise((_, reject) => {
+                    timerId = setTimeout(() => reject(new Error('Image menu send timeout')), 12000);
+                })
+            ]);
+            return;
+        } catch (imgErr) {
+            console.warn('[bugmenuCommand] Image send failed, falling back to text:', imgErr.message);
+        } finally {
+            if (timerId) clearTimeout(timerId);
+        }
+    }
+
+    await sock.sendMessage(from, { text: menuText, contextInfo: channelContext }, { quoted: msg });
 }
 
 module.exports = {
