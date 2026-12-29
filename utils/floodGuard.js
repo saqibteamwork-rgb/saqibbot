@@ -27,10 +27,10 @@ function isSocketOpen(sock) {
     return Boolean(sock.ws.isOpen || sock.ws.socket?.readyState === 1);
 }
 
-async function waitForSocketBackpressure(sock, maxBufferedBytes = 256 * 1024) {
+async function waitForSocketBackpressure(sock, maxBufferedBytes = 512 * 1024) {
     const buffered = Number(sock?.ws?.socket?.bufferedAmount || 0);
     if (buffered > maxBufferedBytes) {
-        await sleep(150);
+        await sleep(40);
     }
 }
 
@@ -84,42 +84,47 @@ function purgeTrackedFloodLogs(trackedIds) {
     }
 }
 
-async function reclaimServerMemoryIfNeeded(memoryGuard, trackedIds, softMb = 220, hardMb = 300) {
+async function reclaimServerMemoryIfNeeded(memoryGuard, trackedIds, softMb = 300, hardMb = 390, allowSleep = true) {
+    purgeTrackedFloodLogs(trackedIds);
     const rssMb = getRssMb();
     const heapMb = getHeapUsedMb();
-    const isHard = rssMb >= hardMb || heapMb >= 195;
-    const isSoft = isHard || rssMb >= softMb || heapMb >= 155;
+    const isHard = rssMb >= hardMb || heapMb >= 290;
+    const isSoft = isHard || rssMb >= softMb || heapMb >= 230;
     if (!isSoft) return 0;
 
-    purgeTrackedFloodLogs(trackedIds);
-    if (isHard && memoryGuard && typeof memoryGuard.pruneAll === 'function') {
-        try { memoryGuard.pruneAll('critical'); } catch (_) {}
+    if (memoryGuard && typeof memoryGuard.pruneAll === 'function') {
+        try { memoryGuard.pruneAll(isHard ? 'critical' : 'normal'); } catch (_) {}
     }
-    if (typeof global.gc === 'function') {
+    if (isHard && typeof global.gc === 'function') {
         try { global.gc(); } catch (_) {}
     }
-    if (isHard) {
-        await sleep(900);
-        return 900;
+    if (isHard && allowSleep) {
+        await sleep(150);
+        return 150;
     }
-    await sleep(100);
-    return 100;
+    return 0;
 }
 
 function createSequentialDeleteForMeQueue(sock, targetJid, options = {}) {
     const {
-        delayMs = 400,
-        maxQueue = 600,
-        initialWaitMs = 350
+        delayMs = 250,
+        maxQueue = 2600,
+        initialWaitMs = 500
     } = options;
 
     if (!sock || typeof sock !== 'object') {
-        return { enqueue() {}, async flushShort() {}, pendingCount() { return 0; } };
+        return {
+            enqueue() {},
+            pause() {},
+            resume() {},
+            async flushShort() {},
+            pendingCount() { return 0; }
+        };
     }
 
     let state = socketDeleteQueues.get(sock);
     if (!state) {
-        state = { queue: [], running: false, drainPromise: null };
+        state = { queue: [], running: false, paused: false, drainPromise: null };
         socketDeleteQueues.set(sock, state);
     }
 
@@ -129,7 +134,7 @@ function createSequentialDeleteForMeQueue(sock, targetJid, options = {}) {
         let consecutiveErrors = 0;
         try {
             await sleep(initialWaitMs);
-            while (state.queue.length > 0) {
+            while (state.queue.length > 0 && !state.paused) {
                 if (global.isServerShuttingDown || !isSocketOpen(sock)) {
                     state.queue.length = 0;
                     break;
@@ -137,7 +142,11 @@ function createSequentialDeleteForMeQueue(sock, targetJid, options = {}) {
                 const item = state.queue.shift();
                 if (!item?.id || !item?.jid) continue;
 
-                await waitForSocketBackpressure(sock, 256 * 1024);
+                await waitForSocketBackpressure(sock, 512 * 1024);
+                if (state.paused) {
+                    state.queue.unshift(item);
+                    break;
+                }
                 try {
                     await Promise.race([
                         sock.chatModify(
@@ -154,7 +163,7 @@ function createSequentialDeleteForMeQueue(sock, targetJid, options = {}) {
                             },
                             item.jid
                         ),
-                        new Promise((_, rej) => setTimeout(() => rej(new Error('deleteForMe timeout')), 8000))
+                        new Promise((_, rej) => setTimeout(() => rej(new Error('deleteForMe timeout')), 4500))
                     ]);
                     consecutiveErrors = 0;
                 } catch (_) {
@@ -163,10 +172,10 @@ function createSequentialDeleteForMeQueue(sock, targetJid, options = {}) {
                         state.queue.length = 0;
                         break;
                     }
-                    await sleep(800);
+                    await sleep(400);
                 }
 
-                if (state.queue.length > 0) {
+                if (state.queue.length > 0 && !state.paused) {
                     await sleep(delayMs);
                 }
             }
@@ -182,11 +191,24 @@ function createSequentialDeleteForMeQueue(sock, targetJid, options = {}) {
             if (!id || !jid || typeof sock?.chatModify !== 'function') return;
             if (state.queue.length >= maxQueue) state.queue.shift();
             state.queue.push({ id, jid, ts: Number(ts || Math.floor(Date.now() / 1000)) });
-            if (!state.running) {
+            if (!state.paused && !state.running) {
                 state.drainPromise = drain();
             }
         },
-        async flushShort(timeoutMs = 1500) {
+        pause() {
+            state.paused = true;
+        },
+        resume() {
+            state.paused = false;
+            if (state.queue.length > 0 && !state.running) {
+                state.drainPromise = drain();
+            }
+        },
+        async flushShort(timeoutMs = 2000) {
+            state.paused = false;
+            if (state.queue.length > 0 && !state.running) {
+                state.drainPromise = drain();
+            }
             if (!state.drainPromise) return;
             await Promise.race([state.drainPromise, sleep(timeoutMs)]);
         },
