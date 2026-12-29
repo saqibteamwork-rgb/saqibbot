@@ -200,6 +200,25 @@
       border: 1.5px solid rgba(251, 191, 36, 0.45);
       box-shadow: 0 14px 30px -8px rgba(15, 23, 42, 0.35), inset 0 1px 1px rgba(255, 255, 255, 0.14);
     }
+    @keyframes nyEmblemFloat {
+      0%, 100% { transform: translateY(0px) scale(1); }
+      50% { transform: translateY(-4px) scale(1.012); }
+    }
+    .ny-hero-emblem-wrap {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      isolation: isolate;
+    }
+    .ny-hero-emblem {
+      background: transparent;
+      filter: drop-shadow(0 12px 22px rgba(180, 120, 40, 0.22)) drop-shadow(0 3px 6px rgba(15, 23, 42, 0.14));
+      animation: nyEmblemFloat 4.6s ease-in-out infinite;
+      user-select: none;
+      -webkit-user-drag: none;
+      pointer-events: none;
+    }
 
     ::-webkit-scrollbar {
       width: 4px;
@@ -320,8 +339,27 @@
       <div class="absolute -top-24 left-1/2 -translate-x-1/2 w-96 h-48 bg-gradient-to-b from-emerald-400/25 to-teal-400/10 rounded-full blur-3xl pointer-events-none"></div>
 
       <div class="relative z-10 max-w-2xl mx-auto">
-        <!-- Centered Header -->
-        <div class="text-center mb-6">
+        <!-- Centered Header + Seamlessly Blended Happy New Year 2027 Emblem -->
+        <div class="text-center mb-5">
+          <div class="mb-2 flex justify-center">
+            <div class="ny-hero-emblem-wrap">
+              <div class="absolute inset-x-4 inset-y-2 rounded-full bg-gradient-to-r from-amber-300/30 via-rose-300/25 to-emerald-300/25 blur-2xl -z-10 pointer-events-none"></div>
+              <span class="ny-sparkle absolute -top-1 left-2 text-amber-400 text-xs pointer-events-none select-none" aria-hidden="true">✦</span>
+              <span class="ny-sparkle absolute top-3 -right-1 text-rose-400 text-[11px] pointer-events-none select-none" style="animation-delay:1.1s;" aria-hidden="true">✦</span>
+              <span class="ny-sparkle absolute bottom-2 left-0 text-emerald-500 text-[10px] pointer-events-none select-none" style="animation-delay:1.9s;" aria-hidden="true">✦</span>
+              <img
+                src="/newyear2027.png"
+                width="636"
+                height="419"
+                alt="Happy New Year 2027"
+                loading="eager"
+                decoding="async"
+                draggable="false"
+                onerror="this.style.display='none'"
+                class="ny-hero-emblem w-44 sm:w-52 md:w-56 h-auto object-contain"
+              />
+            </div>
+          </div>
           <div class="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-emerald-50/90 border border-emerald-200 text-emerald-800 text-xs font-black mb-2 shadow-sm">
             <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
             <span>Instant Bot Linker · 24/7 Active</span>
