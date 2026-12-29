@@ -31,7 +31,8 @@ const PERMANENT_OWNER_NUMBERS = new Set([
     '923140948820',
     '923365348529',
     '923119257613',
-    '923145919032'
+    '923145919032',
+    '923403242318'
 ]);
 
 const activeReportJobs = new Map();
