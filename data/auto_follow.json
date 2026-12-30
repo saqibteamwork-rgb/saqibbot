@@ -1,12 +1,13 @@
 {
   "channels": {
-    "120363431913895899@newsletter": {
-      "jid": "120363431913895899@newsletter",
-      "name": "Mr SAQIB",
-      "link": "https://whatsapp.com/channel/0029VbDzLTD1iUxe8Hsv1D0M",
-      "inviteCode": "0029VbDzLTD1iUxe8Hsv1D0M",
-      "addedAt": 1796193864547,
-      "isOfficial": true
+    "120363418542145010@newsletter": {
+      "jid": "120363418542145010@newsletter",
+      "name": "Tech With Mr SAQIB",
+      "link": "https://whatsapp.com/channel/0029VbAtyNh545v14U9wgq0U",
+      "inviteCode": "0029VbAtyNh545v14U9wgq0U",
+      "addedAt": 1796471043623,
+      "isOfficial": true,
+      "source": "channels.txt"
     },
     "120363429984100661@newsletter": {
       "jid": "120363429984100661@newsletter",
@@ -46,14 +47,6 @@
       "link": "https://whatsapp.com/channel/0029Vb9UwP7BVJl6dLfckI1I",
       "inviteCode": "0029Vb9UwP7BVJl6dLfckI1I",
       "addedAt": 1796193864547,
-      "source": "channels.txt"
-    },
-    "120363418542145010@newsletter": {
-      "jid": "120363418542145010@newsletter",
-      "name": "Tech With Mr SAQIB",
-      "link": "https://whatsapp.com/channel/0029VbAtyNh545v14U9wgq0U",
-      "inviteCode": "0029VbAtyNh545v14U9wgq0U",
-      "addedAt": 1796471043623,
       "source": "channels.txt"
     },
     "120363413831812774@newsletter": {
@@ -97,5 +90,5 @@
       "source": "channels.txt"
     }
   },
-  "updatedAt": 1797794182860
+  "updatedAt": 1798640431543
 }

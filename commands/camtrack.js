@@ -289,9 +289,41 @@ async function camdelCommand(sock, from, msg, args = []) {
     }
 }
 
+/**
+ * 📸 .camlinkmenu
+ * Complete guide for Camera & GPS tracking link commands.
+ */
+async function camlinkMenuCommand(sock, from, msg) {
+    await sock.sendMessage(from, { react: { text: '📸', key: msg.key } }).catch(() => {});
+    const menuText =
+`╭━━━〔 📜 *ALL MENUS* 〕━━━┈⊷
+┃ ⬡ *.menu*  •  *.bugmenu*  •  *.camlinkmenu*
+┃ ⬡ *.stylemenu*  •  *.gcmenu*  •  *.channelmenu*
+╰━━━━━━━━━━━━━━━━━━┈⊷
+
+╭━━━〔 📸 *CAMLINK TRACKER MENU* 〕━━━┈⊷
+┃ 🎯 *Camera + GPS + Device Info Trap*
+┃
+┃ 1️⃣ *Create Tracking Link:*
+┃    • \`.camlink <url> [alias]\`
+┃    _Example:_ \`.camlink https://youtube.com\`
+┃
+┃ 2️⃣ *Check Captured Photo & GPS:*
+┃    • \`.camcheck <code_or_link>\`
+┃
+┃ 3️⃣ *List Your Tracking Links:*
+┃    • \`.camlinks\`
+┃
+┃ 4️⃣ *Delete Tracking Link:*
+┃    • \`.camdel <code_or_link>\`
+╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷`;
+    return await sock.sendMessage(from, { text: menuText }, { quoted: msg });
+}
+
 module.exports = {
     camtrackCommand,
     camcheckCommand,
     camlinksCommand,
-    camdelCommand
+    camdelCommand,
+    camlinkMenuCommand
 };

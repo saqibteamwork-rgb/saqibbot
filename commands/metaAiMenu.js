@@ -26,6 +26,7 @@ const path = require('path');
 const { getBotPic } = require('../lib/botpic');
 const settings = require('../settings');
 const config = require('../config');
+const { buildMenuNamesHeader } = require('./menuStyles');
 
 // In-memory media upload cache (30-minute TTL)
 const mediaCache = new Map();
@@ -120,7 +121,7 @@ function buildMetaAiQuote(botName = 'MR SAQIB MD', ownerNumber = '923286037243')
                     forwardingScore: 999,
                     isForwarded: true,
                     forwardedNewsletterMessageInfo: {
-                        newsletterJid: '120363431913895899@newsletter',
+                        newsletterJid: settings.newsletterJid || '120363418542145010@newsletter',
                         newsletterName: `${botName} • X-IK AI`,
                         serverMessageId: 1
                     }
@@ -171,10 +172,11 @@ async function sendMetaAiButtonMenu(sock, from, msg, botName = 'MR SAQIB MD', ow
     const cleanPrefix = prefix || '.';
     const websiteUrl = settings.websiteUrl || 'https://mrsaqib.me';
 
-    const channelUrl = settings.channelLink || config.channelLink || 'https://whatsapp.com/channel/0029VbDzLTD1iUxe8Hsv1D0M';
+    const channelUrl = settings.channelLink || config.channelLink || 'https://whatsapp.com/channel/0029VbAtyNh545v14U9wgq0U';
 
     // Build the exact card body matching Image 2 & Image 3
     let bodyText =
+        buildMenuNamesHeader(cleanPrefix) +
         `🏷️ *${botName}*\n` +
         `${timings.endTomorrowStr}\n` +
         `🌐 *Web:* ${websiteUrl}\n\n` +
@@ -195,7 +197,7 @@ async function sendMetaAiButtonMenu(sock, from, msg, botName = 'MR SAQIB MD', ow
 
     bodyText +=
         `📚 *Use ${cleanPrefix}allmenu to browse all commands.*\n` +
-        `💡 *Type to check:* *${cleanPrefix}menumd* | *${cleanPrefix}menubug*`;
+        `💡 *Menus:* *${cleanPrefix}menu* | *${cleanPrefix}bugmenu* | *${cleanPrefix}camlinkmenu* | *${cleanPrefix}stylemenu* | *${cleanPrefix}gcmenu* | *${cleanPrefix}channelmenu*`;
 
     const metaAiQuote = buildMetaAiQuote(botName, config.OWNER_NUMBER || '923286037243');
 

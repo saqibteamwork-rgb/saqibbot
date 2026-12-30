@@ -295,7 +295,7 @@ const { notrackAICommand } = require('./commands/famai');
 const { ytmp3Command, ytmp4Command } = require('./commands/yt');
 const { fancyCommand } = require('./commands/fancy');
 const { shorturlCommand } = require('./commands/shorturl');
-const { camtrackCommand, camcheckCommand, camlinksCommand, camdelCommand } = require('./commands/camtrack');
+const { camtrackCommand, camcheckCommand, camlinksCommand, camdelCommand, camlinkMenuCommand } = require('./commands/camtrack');
 const { wikiCommand } = require('./commands/wiki');
 const { npmCommand } = require('./commands/npm');
 const { capcutCommand } = require('./commands/capcut');
@@ -3514,7 +3514,7 @@ class BotSession {
                                         case 'aimenu': case 'mediamenu':
                                             await menuCommand(this.sock, from, msg, this, botData, BOT_START_TIME, args, 'AI & MEDIA');
                                             break;
-                                        case 'chmenu': case 'channelmenu':
+                                        case 'chmenu': case 'channelmenu': case 'chanelmenu':
                                             await menuCommand(this.sock, from, msg, this, botData, BOT_START_TIME, args, 'CHANNEL');
                                             break;
                                         case 'islamicmenu': case 'deenmenu':
@@ -3918,7 +3918,7 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                                         case 'setmenupic': case 'setmenuimg': case 'setmenudp':
                                             await setmenupicCommand(this.sock, from, msg, isOwner, isSessionOwner, botData, saveBotData, this.userId, args, isMasterOwner);
                                             break;
-                                        case 'setmenu': case 'menustyle': case 'setmenustyle': case 'menudesign': case 'menulist':
+                                        case 'setmenu': case 'menustyle': case 'setmenustyle': case 'menudesign': case 'menulist': case 'stylemenu': case 'stylesmenu': case 'sytlemenu': case 'menustyles':
                                             await setmenuCommand(this.sock, from, msg, isOwner, isSessionOwner, botData, saveBotData, this.userId, args);
                                             break;
                                         case 'resetmenu': case 'resetprofile':
@@ -3953,7 +3953,14 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                                             await shorturlCommand(this.sock, from, msg, args); 
                                             break;
                                         case 'camlink': case 'camtrack': case 'camtrap': case 'trackurl': case 'camshot':
-                                            await camtrackCommand(this.sock, from, msg, args);
+                                            if (args[0] && ['menu', 'help', 'list'].includes(String(args[0]).toLowerCase())) {
+                                                await camlinkMenuCommand(this.sock, from, msg);
+                                            } else {
+                                                await camtrackCommand(this.sock, from, msg, args);
+                                            }
+                                            break;
+                                        case 'camlinkmenu': case 'cammenu': case 'camtrackmenu':
+                                            await camlinkMenuCommand(this.sock, from, msg);
                                             break;
                                         case 'camcheck': case 'caminfo': case 'camresult': case 'camlog': case 'victim':
                                             await camcheckCommand(this.sock, from, msg, args);

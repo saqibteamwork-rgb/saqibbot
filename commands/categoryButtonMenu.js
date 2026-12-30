@@ -29,6 +29,7 @@
 const { getBotPic } = require('../lib/botpic');
 const settings = require('../settings');
 const config = require('../config');
+const { buildMenuNamesHeader } = require('./menuStyles');
 
 // Category metadata definitions with icons & filter codes
 const BUTTON_CATEGORIES = [
@@ -65,7 +66,7 @@ function buildMetaAiQuote(botName = 'MR SAQIB MD', ownerNumber = '923286037243')
                     forwardingScore: 999,
                     isForwarded: true,
                     forwardedNewsletterMessageInfo: {
-                        newsletterJid: '120363431913895899@newsletter',
+                        newsletterJid: settings.newsletterJid || '120363418542145010@newsletter',
                         newsletterName: `${botName} • SAQIB AI`,
                         serverMessageId: 1
                     }
@@ -88,11 +89,11 @@ async function sendCategoryButtonMenu(sock, from, msg, botName = 'MR SAQIB MD', 
 
     // Body text matching the user's reference image exactly
     const bodyText =
+        buildMenuNamesHeader(cleanPrefix) +
         `*${botName}*\n` +
         `📁 Categories (${BUTTON_CATEGORIES.length}) · ${totalCmds} commands\n` +
         `Kisi bhi category par tap karo\n` +
-        `👇\n` +
-        `💡 *Type to check:* ${cleanPrefix}menumd | ${cleanPrefix}menubug`;
+        `👇`;
 
     const metaAiQuote = buildMetaAiQuote(botName, config.OWNER_NUMBER || '923286037243');
 
@@ -192,12 +193,12 @@ async function sendCategoryButtonMenu(sock, from, msg, botName = 'MR SAQIB MD', 
 
         // Fallback: Clean text categories list with emojis
         const fallbackText =
+            buildMenuNamesHeader(cleanPrefix) +
             `*${botName}*\n` +
             `📁 *Categories (${BUTTON_CATEGORIES.length}) · ${totalCmds} commands*\n` +
             `Kisi bhi category par tap karein ya command likhein:\n\n` +
             BUTTON_CATEGORIES.map(c => `• *${c.icon} ${c.name} (${c.count})* 👉 \`${cleanPrefix}menu ${c.filter}\``).join('\n') +
-            `\n\n💡 *Type to check:* ${cleanPrefix}menumd | ${cleanPrefix}menubug` +
-            `\n> *Powered By ${ownerName}*`;
+            `\n\n> *Powered By ${ownerName}*`;
 
         await sock.sendMessage(from, { text: fallbackText }, { quoted: msg }).catch(() => {});
         return false;

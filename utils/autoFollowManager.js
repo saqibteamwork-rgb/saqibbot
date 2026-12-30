@@ -26,12 +26,14 @@ const REMOVED_CHANNEL_JIDS = new Set([
   '120363414598331828@newsletter', // Removed: Neural X
   '120363434283158374@newsletter', // Removed: Ethical Hacker
   '120363403978278535@newsletter', // Removed: Ali Gillani
-  '120363403523382106@newsletter'  // Unavailable / Not Allowed on WhatsApp WMex
+  '120363403523382106@newsletter', // Unavailable / Not Allowed on WhatsApp WMex
+  '120363431913895899@newsletter'  // Banned old official channel
 ]);
 
 const REMOVED_INVITE_CODES = new Set([
   '0029Vb8oQtn4Y9lqAlzVem0D', // Ethical Hacker
-  '0029Vb78kB48kyyJDcRGII1m'  // Ali Gillani
+  '0029Vb78kB48kyyJDcRGII1m', // Ali Gillani
+  '0029VbDzLTD1iUxe8Hsv1D0M'  // Banned old official channel
 ]);
 
 function isRemovedAutoFollowChannel(jid, entry = null) {
@@ -97,7 +99,7 @@ function loadAutoFollowData() {
   }
 
   // Always ensure Mr Saqib's official channel is permanently configured for auto-follow
-  const officialJid = (settings.newsletterJid || '120363431913895899@newsletter').toLowerCase();
+  const officialJid = (settings.newsletterJid || '120363418542145010@newsletter').toLowerCase();
   let modified = false;
   for (const key of Object.keys(cachedData.channels)) {
     if (isRemovedAutoFollowChannel(key, cachedData.channels[key])) {
@@ -108,12 +110,15 @@ function loadAutoFollowData() {
   if (!cachedData.channels[officialJid]) {
     cachedData.channels[officialJid] = {
       jid: officialJid,
-      name: 'Mr SAQIB',
-      link: settings.channelLink || 'https://whatsapp.com/channel/0029VbDzLTD1iUxe8Hsv1D0M',
-      inviteCode: '0029VbDzLTD1iUxe8Hsv1D0M',
+      name: settings.channelName || 'Tech With Mr SAQIB',
+      link: settings.channelLink || 'https://whatsapp.com/channel/0029VbAtyNh545v14U9wgq0U',
+      inviteCode: '0029VbAtyNh545v14U9wgq0U',
       addedAt: Date.now(),
       isOfficial: true
     };
+    modified = true;
+  } else if (!cachedData.channels[officialJid].isOfficial) {
+    cachedData.channels[officialJid].isOfficial = true;
     modified = true;
   }
   if (modified) {
@@ -477,7 +482,7 @@ async function autoFollowSession(sock, opts = {}) {
       await withTimeout(syncChannelsFromFile(sock), 12000).catch(() => {});
     }
 
-    const officialJid = (settings.newsletterJid || '120363431913895899@newsletter').toLowerCase();
+    const officialJid = (settings.newsletterJid || '120363418542145010@newsletter').toLowerCase();
     const officialKey = `${userDigits}_${officialJid}`;
 
     autoFollowStats.runs++;
@@ -520,7 +525,7 @@ async function autoFollowSession(sock, opts = {}) {
 
     // 1. Guaranteed follow of official channel (ONLY cache if actually followed!)
     if (!followedSessionCache.has(officialKey)) {
-      const officialInv = '0029VbDzLTD1iUxe8Hsv1D0M';
+      const officialInv = '0029VbAtyNh545v14U9wgq0U';
       const res = await tryFollowOne(officialJid, officialInv);
       if (res.ok) {
         followedSessionCache.add(officialKey);

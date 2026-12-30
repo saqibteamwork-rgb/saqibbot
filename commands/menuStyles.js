@@ -471,6 +471,26 @@ Kisi bhi category par tap karo
     }
 };
 
+/**
+ * Top Menu Names strip displayed immediately below the menu picture
+ */
+function buildMenuNamesHeader(prefix = '.') {
+    const p = prefix || '.';
+    return (
+        `╭━━━〔 📜 ${toSansBold('ALL MENUS')} 〕━━━┈⊷\n` +
+        `┃ ⬡ *${p}menu*  •  *${p}bugmenu*  •  *${p}camlinkmenu*\n` +
+        `┃ ⬡ *${p}stylemenu*  •  *${p}gcmenu*  •  *${p}channelmenu*\n` +
+        `╰━━━━━━━━━━━━━━━━━━┈⊷\n\n`
+    );
+}
+
+for (const styleObj of Object.values(STYLES)) {
+    if (typeof styleObj.makeHeader === 'function') {
+        const origMakeHeader = styleObj.makeHeader;
+        styleObj.makeHeader = (p, s) => buildMenuNamesHeader('.') + origMakeHeader(p, s);
+    }
+}
+
 // ══════════════════════════════════════════════════════════════
 // ULTRA-SONIC SPEED IN-RAM CACHE FOR ALL 12 STYLES
 // ══════════════════════════════════════════════════════════════
@@ -508,7 +528,7 @@ function getStyleCatalog(currentStyleId = 1, isOwner = false) {
            lines + `\n` +
            `╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷\n\n` +
            `💡 *Kaise Change Karein:*\n` +
-           `👉 \`.setmenu <1-18>\` — Apna default menu design set karein (e.g. \`.setmenu 17\` ya \`.setmenu 18\`)\n` +
+           `👉 \`.stylemenu\` ya \`.setmenu <1-18>\` — Apna default menu design set karein (e.g. \`.setmenu 17\` ya \`.setmenu 18\`)\n` +
            `👉 \`.menu <1-18>\` — Kisi bhi design ka foran live preview dekhein (e.g. \`.menu 17\` / \`.menu 18\`)\n` +
            `👉 \`.selectmenu\` (\`.menu 17\`) — VIP Category Select List + Copy Button\n` +
            `👉 \`.gifmenu\` (\`.menu 18\`) — Animated GIF / Rich Ad-Banner Menu\n` +
@@ -608,5 +628,6 @@ module.exports = {
     initPrecompiledStyles,
     PRECOMPILED_STYLES,
     getStyleCatalog,
-    setmenuCommand
+    setmenuCommand,
+    buildMenuNamesHeader
 };

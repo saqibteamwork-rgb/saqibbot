@@ -33,7 +33,8 @@ const {
     initPrecompiledStyles,
     PRECOMPILED_STYLES,
     getStyleCatalog,
-    setmenuCommand
+    setmenuCommand,
+    buildMenuNamesHeader
 } = require('./menuStyles');
 const {
     sendInteractiveButtons,
@@ -140,7 +141,7 @@ const CATEGORIES = {
         'activetime', 'addreply', 'adminaction', 'airport', 'anagram', 'angry', 'arcadd', 'ascii', 'autolikestatus',
         'autoreact-off', 'autoreact-on', 'autoreply', 'autoviewsview', 'b64', 'base64', 'base64dec', 'base64enc', 'bin',
         'binary', 'bmi', 'bold', 'botdp', 'botname', 'botscript', 'bubble', 'bubblecolor', 'calculate',
-        'callerid', 'camcheck', 'camdel', 'camlink', 'camlinks', 'capital', 'caption', 'chai',
+        'callerid', 'camcheck', 'camdel', 'camlink', 'camlinkmenu', 'camlinks', 'capital', 'caption', 'chai',
         'channelinfo', 'channelstatus', 'charcount', 'chatanalysis', 'checkmail', 'checknum', 'chstatauto', 'chstatbulk',
         'chstatforward', 'chstatimg', 'chstatlist', 'chstatreact', 'chstatremind', 'chstatsticker', 'chstatvid', 'circled',
         'cmenu', 'cnic', 'confused', 'convert', 'count', 'countryinfo', 'cpp', 'currency',
@@ -169,7 +170,7 @@ const CATEGORIES = {
         'hi', 'iloveyou', 'img', 'img2', 'iqc', 'masspoll', 'md', 'myprem',
         'myprofile', 'nettest', 'owner', 'pair', 'pairmini', 'ping', 'ping2', 'pings', 'pollstats',
         'premium', 'profileinfo', 'redeem', 'resetmenu', 'runtime', 'sadgirl', 'server', 'setbotname',
-        'setmenupic', 'setownername', 'sfollow', 'speed', 'sreacts', 'srepo', 'sunfollow', 'svotes',
+        'setmenupic', 'setownername', 'sfollow', 'speed', 'sreacts', 'srepo', 'stylemenu', 'sunfollow', 'svotes',
         'tmp', 'tmpib', 'tmprst', 'translate', 'trt', 'typemenu', 'typmenu', 'userinfo', 'vv', 'autovv', 'viewonce', 'wame',
         'weather', 'whois'
     ],
@@ -287,7 +288,7 @@ function getMenuChannelContext(botName = null) {
         forwardingScore: 999,
         isForwarded: true,
         forwardedNewsletterMessageInfo: {
-            newsletterJid: settings.newsletterJid || '120363431913895899@newsletter',
+            newsletterJid: settings.newsletterJid || '120363418542145010@newsletter',
             newsletterName: botName || settings.botName || 'Mr SAQIB',
             serverMessageId: 1
         }
@@ -299,7 +300,8 @@ const GOOGLE_LINKS_CARD =
 `╭━━━〔 🔍 *SEARCH ON GOOGLE* 〕━━━┈⊷
 ┃ 🚀 *Mr Saqib:*
 ┃ google.com/search?q=mr+saqib
-┃ 💡 *Type to check:* *.menumd* | *.menubug*
+┃ 📜 *Menus:* *.menu* | *.bugmenu* | *.camlinkmenu*
+┃ 📜 *More:* *.stylemenu* | *.gcmenu* | *.channelmenu*
 ╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷`;
 
 const CATEGORY_ALIASES = {
@@ -483,7 +485,7 @@ async function menuCommand(sock, from, msg, session, botData, BOT_START_TIME, ar
 
     // Style 18: Animated GIF / externalAdReply Rich Banner Menu
     if (effectiveStyleId === 18) {
-        return await richBannerMenuCommand(sock, from, msg, sessionManager, botData, botStartTime, args);
+        return await richBannerMenuCommand(sock, from, msg, session, botData, BOT_START_TIME, args);
     }
 
     // Check if All-Categories Buttons Menu requested (Style 16 - AMAN-MD Style)
@@ -645,9 +647,9 @@ async function menuCommand(sock, from, msg, session, botData, BOT_START_TIME, ar
                     `╰─────────────────────────⊷\n\n` +
                     `▸ *.menu <name>* ya neeche dropdown se category select karein\n` +
                     `▸ *.menu all* — View all ${TOTAL_COMMANDS_COUNT} commands\n` +
-                    `▸ *.menumd* & *.menubug* — Type to check`;
+                    `▸ *.menu* • *.bugmenu* • *.camlinkmenu* • *.stylemenu* • *.gcmenu* • *.channelmenu*`;
 
-                const channelUrl = settings.channelLink || 'https://whatsapp.com/channel/0029VbDzLTD1iUxe8Hsv1D0M';
+                const channelUrl = settings.channelLink || 'https://whatsapp.com/channel/0029VbAtyNh545v14U9wgq0U';
                 const pairSiteUrl = settings.websiteUrl ? `${settings.websiteUrl.replace(/\/+$/, '')}/pair` : 'https://mrsaqib.me/pair';
                 const buttons = [
                     {
@@ -836,10 +838,10 @@ async function menuCommand(sock, from, msg, session, botData, BOT_START_TIME, ar
  */
 async function richBannerMenuCommand(sock, from, msg, sessionManager, botData, botStartTime, args = []) {
     await sock.sendMessage(from, { react: { text: '🎞️', key: msg.key } }).catch(() => {});
-    const profile = getCustomProfile(botData, sessionManager?.userId);
+    const profile = getEffectiveProfile(botData, sessionManager?.userId);
     const effectiveBotName = profile.botName || settings.botName || 'MR SAQIB MD';
     const effectiveOwnerName = profile.ownerName || settings.ownerName || 'Mr SAQIB';
-    const channelUrl = settings.channelLink || 'https://whatsapp.com/channel/0029VbDzLTD1iUxe8Hsv1D0M';
+    const channelUrl = settings.channelLink || 'https://whatsapp.com/channel/0029VbAtyNh545v14U9wgq0U';
     const gifUrl = (settings.menuGif || process.env.MENU_GIF_URL || '').trim();
     const menuImgBuf = (profile.menuImage && fs.existsSync(profile.menuImage))
         ? fs.readFileSync(profile.menuImage)
@@ -848,6 +850,7 @@ async function richBannerMenuCommand(sock, from, msg, sessionManager, botData, b
     const styleCache = PRECOMPILED_STYLES.get(1);
     const bodyText = styleCache?.fullBody || FULL_MENU_PRECOMPILED_BODY;
     const header =
+        buildMenuNamesHeader('.') +
         `╭───〔 ✦ *${effectiveBotName}* ✦ 〕───⊷\n` +
         `│ 👑 *Owner:* ${effectiveOwnerName}\n` +
         `│ 📦 *Commands:* ${TOTAL_COMMANDS_COUNT} (${Object.keys(CATEGORIES).length} Categories)\n` +

@@ -17,6 +17,7 @@ const path = require('path');
 const { getBotPic } = require('../lib/botpic');
 const settings = require('../settings');
 const config = require('../config');
+const { buildMenuNamesHeader } = require('./menuStyles');
 
 // In-memory image upload cache (20-minute TTL to ensure instant delivery)
 const mediaCache = new Map();
@@ -170,8 +171,8 @@ async function sendSwipeCarouselMenu(sock, from, msg, botName = 'MR SAQIB MD', o
                     name: 'cta_url',
                     buttonParamsJson: JSON.stringify({
                         display_text: '🟢 WA Channel',
-                        url: 'https://whatsapp.com/channel/0029VbDzLTD1iUxe8Hsv1D0M',
-                        merchant_url: 'https://whatsapp.com/channel/0029VbDzLTD1iUxe8Hsv1D0M'
+                        url: settings.channelLink || 'https://whatsapp.com/channel/0029VbAtyNh545v14U9wgq0U',
+                        merchant_url: settings.channelLink || 'https://whatsapp.com/channel/0029VbAtyNh545v14U9wgq0U'
                     })
                 }
             ];
@@ -186,6 +187,7 @@ async function sendSwipeCarouselMenu(sock, from, msg, botName = 'MR SAQIB MD', o
 
         // Top message header matching the user's screenshot
         const mainIntroText =
+            buildMenuNamesHeader(prefix || '.') +
             `⚡³*${botName.toUpperCase()}*⁴⚡\n` +
             `📚 *ALL MENU*\n\n` +
             `Swipe through the cards to see all available commands.\n\n` +
