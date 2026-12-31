@@ -206,6 +206,7 @@ function loadOwnersData() {
             if (!Array.isArray(data.premium)) data.premium = [];
             if (!Array.isArray(data.masterLids)) data.masterLids = [];
             if (!data.lidMap || typeof data.lidMap !== 'object') data.lidMap = {};
+            if (!data.sudoBySession || typeof data.sudoBySession !== 'object') data.sudoBySession = {};
 
             let masterMigrated = false;
             if (data.masterOwner !== MASTER_OWNER_DIGITS) {
@@ -266,7 +267,8 @@ function loadOwnersData() {
         masterLids: [],
         owners: [],
         premium: [],
-        lidMap: {}
+        lidMap: {},
+        sudoBySession: {}
     };
     cachedOwnersData = fallback;
     return fallback;
@@ -323,6 +325,7 @@ function pruneOwnersLidMap(data) {
 function saveOwnersData(data) {
     try {
         if (!data.lidMap || typeof data.lidMap !== 'object') data.lidMap = {};
+            if (!data.sudoBySession || typeof data.sudoBySession !== 'object') data.sudoBySession = {};
         pruneOwnersLidMap(data);
         data.updatedAt = Date.now();
         fs.ensureDirSync(path.dirname(OWNERS_FILE));
@@ -2301,6 +2304,248 @@ async function isProtectedOwnerTarget(targetJid, sock = null, msg = null) {
     return false;
 }
 
+function getSessionSudoKey(sock, sessionUserId = null) {
+    const raw = sessionUserId || sock?.user?.id || sock?.userId || '';
+    const norm = normalizePhoneDigits(raw);
+    if (norm) return norm;
+    const bare = String(raw || '').split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
+    return bare || 'default';
+}
+
+function checkIsSudo(ctx, sessionUserId = null) {
+    const { phones, lids } = collectSenderCandidates(ctx);
+    const data = loadOwnersData();
+    const sudoMap = data.sudoBySession || {};
+    const sessionKey = getSessionSudoKey(ctx?.sock, sessionUserId);
+    const listsToCheck = [];
+    if (Array.isArray(sudoMap[sessionKey])) listsToCheck.push(...sudoMap[sessionKey]);
+    if (sessionKey !== 'default' && Array.isArray(sudoMap.default)) listsToCheck.push(...sudoMap.default);
+    if (Array.isArray(sudoMap.global)) listsToCheck.push(...sudoMap.global);
+
+    for (const s of listsToCheck) {
+        if (!s) continue;
+        const sDigits = normalizePhoneDigits(typeof s === 'string' ? s : s.digits);
+        const sLast10 = sDigits.length >= 10 ? sDigits.slice(-10) : '';
+        const sLid = typeof s === 'string'
+            ? (extractLidDigits(s, true) || (sDigits ? getLinkedLidForPhone(sDigits, ctx?.sock) : ''))
+            : (extractLidDigits(s.lid || '', true) || (sDigits ? getLinkedLidForPhone(sDigits, ctx?.sock) : ''));
+
+        if (sDigits) {
+            for (const p of phones) {
+                if (p === sDigits || (sLast10 && p.endsWith(sLast10))) {
+                    if (lids.length > 0 && typeof s === 'object' && !s.lid) learnIdentityMapping(sDigits, lids[0]);
+                    return true;
+                }
+            }
+        }
+        if (sLid) {
+            for (const l of lids) {
+                if (l === sLid) {
+                    if (phones.length > 0 && typeof s === 'object' && !s.digits) learnIdentityMapping(phones[0], sLid);
+                    return true;
+                }
+            }
+            for (const p of phones) {
+                if (p === sLid) return true;
+            }
+        }
+    }
+    return false;
+}
+
+async function verifySudoAsync(sock, msg, from, groupMetadata = null, sessionUserId = null) {
+    const isGroup = Boolean(from && String(from).endsWith('@g.us'));
+    const isMe = Boolean(msg?.key?.fromMe);
+    const rawSender = msg?.key?.participant || msg?.participant || (isMe ? sock?.user?.id : from) || '';
+    let senderParticipant = null;
+    if (isGroup && groupMetadata?.participants) {
+        const senderBare = String(rawSender).split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
+        senderParticipant = groupMetadata.participants.find(p => {
+            const pId = String(p.id || '').split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
+            const pPn = String(p.phoneNumber || '').split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
+            const pLid = String(p.lid || '').split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
+            return (senderBare && (pId === senderBare || pPn === senderBare || pLid === senderBare));
+        });
+    }
+    const ctx = { sock, msg, from, isGroup, isMe, groupMetadata, senderParticipant, rawSender };
+    if (checkIsSudo(ctx, sessionUserId)) return true;
+
+    harvestAuthFolderMappings(false);
+    if (checkIsSudo(ctx, sessionUserId)) return true;
+
+    const { phones, lids } = collectSenderCandidates(ctx);
+    if (lids.length > 0 && phones.length === 0) {
+        await resolveIdentityPairAsync({ digits: null, lid: lids[0] }, sock);
+    } else if (phones.length > 0 && lids.length === 0) {
+        await resolveIdentityPairAsync({ digits: phones[0], lid: null }, sock);
+    }
+    return checkIsSudo(ctx, sessionUserId);
+}
+
+async function addsudoCommand(sock, from, msg, canManageSudo, args = [], groupMetadata = null, sessionUserId = null) {
+    if (markCommandHandled(msg?.key?.id)) return;
+    if (!canManageSudo) {
+        await sock.sendMessage(from, { react: { text: '🔒', key: msg.key } }).catch(() => {});
+        return await sock.sendMessage(from, {
+            text: `╭━━━〔 🔒 *SESSION OWNER ONLY* 〕━━━┈⊷\n` +
+                  `┃ ❌ *Access Denied!*\n` +
+                  `┃ Sirf *Bot Owner* ya *Session User*\n` +
+                  `┃ sudo user add kar sakta hai!\n` +
+                  `╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷`
+        }, { quoted: msg });
+    }
+
+    const target = await extractTargetUser(sock, msg, args, groupMetadata, from);
+    if (!target) {
+        return await sock.sendMessage(from, {
+            text: `╭━━━〔 👑 *ADD SUDO USER (.addsudo)* 〕━━━┈⊷\n` +
+                  `┃ 📌 *Usage:*\n` +
+                  `┃ • \`.addsudo 03001234567\`\n` +
+                  `┃ • \`.addsudo @user\` (group mention)\n` +
+                  `┃ • Kisike message ko *Reply* karke \`.addsudo\` likhein\n` +
+                  `┃\n` +
+                  `┃ 🗑️ *Remove:* \`.delsudo <number/@user/reply>\`\n` +
+                  `┃ 📋 *List:* \`.listsudo\`\n` +
+                  `┃\n` +
+                  `┃ 💡 *Note:* Bot *Private Mode* (.private) me ho tab bhi\n` +
+                  `┃ sudo user bot ki commands use kar sakta hai!\n` +
+                  `╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷`
+        }, { quoted: msg });
+    }
+
+    const data = loadOwnersData();
+    if (!data.sudoBySession || typeof data.sudoBySession !== 'object') data.sudoBySession = {};
+    const sessionKey = getSessionSudoKey(sock, sessionUserId);
+    if (!Array.isArray(data.sudoBySession[sessionKey])) data.sudoBySession[sessionKey] = [];
+
+    const targetLast10 = target.digits && target.digits.length >= 10 ? target.digits.slice(-10) : '';
+    const existing = data.sudoBySession[sessionKey].find(s =>
+        (target.digits && s.digits && (s.digits === target.digits || (targetLast10 && s.digits.endsWith(targetLast10)))) ||
+        (target.lid && s.lid && s.lid === target.lid)
+    );
+
+    if (existing) {
+        if (target.digits && !existing.digits) existing.digits = target.digits;
+        if (target.lid && !existing.lid) existing.lid = target.lid;
+        if (target.digits) existing.jid = `${target.digits}@s.whatsapp.net`;
+        saveOwnersData(data);
+        return await sock.sendMessage(from, {
+            text: `ℹ️ *Ye user pehle se Sudo List me hai:* ${target.digits ? `@${target.digits}` : target.display}`,
+            mentions: target.jid ? [target.jid] : []
+        }, { quoted: msg });
+    }
+
+    data.sudoBySession[sessionKey].push({
+        digits: target.digits,
+        lid: target.lid,
+        jid: target.jid,
+        addedBy: sessionKey,
+        addedAt: Date.now()
+    });
+    saveOwnersData(data);
+
+    await sock.sendMessage(from, { react: { text: '✅', key: msg.key } }).catch(() => {});
+    const tagDisplay = target.digits ? `@${target.digits}` : target.display;
+    return await sock.sendMessage(from, {
+        text: `╭━━━〔 👑 *SUDO USER ADDED* 〕━━━┈⊷\n` +
+              `┃ ✅ *User:* ${tagDisplay}\n` +
+              `┃ 🆔 *ID:* \`${target.digits || target.lid}\`\n` +
+              `┃ 📱 *Session:* +${sessionKey}\n` +
+              `┃ 🔓 *Access:* Bot *Private Mode* me bhi commands use kar sakta hai!\n` +
+              `┃ 🗑️ *Remove:* \`.delsudo ${target.digits || target.lid}\`\n` +
+              `╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷`,
+        mentions: target.jid ? [target.jid] : []
+    }, { quoted: msg });
+}
+
+async function delsudoCommand(sock, from, msg, canManageSudo, args = [], groupMetadata = null, sessionUserId = null) {
+    if (markCommandHandled(msg?.key?.id)) return;
+    if (!canManageSudo) {
+        await sock.sendMessage(from, { react: { text: '🔒', key: msg.key } }).catch(() => {});
+        return await sock.sendMessage(from, {
+            text: `╭━━━〔 🔒 *SESSION OWNER ONLY* 〕━━━┈⊷\n` +
+                  `┃ ❌ *Access Denied!*\n` +
+                  `┃ Sirf *Bot Owner* ya *Session User*\n` +
+                  `┃ sudo user remove kar sakta hai!\n` +
+                  `╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷`
+        }, { quoted: msg });
+    }
+
+    const data = loadOwnersData();
+    if (!data.sudoBySession || typeof data.sudoBySession !== 'object') data.sudoBySession = {};
+    const sessionKey = getSessionSudoKey(sock, sessionUserId);
+    const list = Array.isArray(data.sudoBySession[sessionKey]) ? data.sudoBySession[sessionKey] : [];
+
+    if (args[0] && ['all', 'clear'].includes(String(args[0]).toLowerCase())) {
+        const count = list.length;
+        data.sudoBySession[sessionKey] = [];
+        saveOwnersData(data);
+        await sock.sendMessage(from, { react: { text: '🗑️', key: msg.key } }).catch(() => {});
+        return await sock.sendMessage(from, {
+            text: `🗑️ *Tamam (${count}) Sudo Users remove kar diye gaye!* (+${sessionKey})`
+        }, { quoted: msg });
+    }
+
+    const target = await extractTargetUser(sock, msg, args, groupMetadata, from);
+    if (!target) {
+        return await sock.sendMessage(from, {
+            text: `╭━━━〔 🗑️ *REMOVE SUDO USER (.delsudo)* 〕━━━┈⊷\n` +
+                  `┃ 📌 *Usage:*\n` +
+                  `┃ • \`.delsudo 03001234567\`\n` +
+                  `┃ • \`.delsudo @user\`\n` +
+                  `┃ • Reply + \`.delsudo\`\n` +
+                  `┃ • \`.delsudo all\` (Sab clear karein)\n` +
+                  `╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷`
+        }, { quoted: msg });
+    }
+
+    const targetLast10 = target.digits && target.digits.length >= 10 ? target.digits.slice(-10) : '';
+    const before = list.length;
+    data.sudoBySession[sessionKey] = list.filter(s => {
+        if (!s) return false;
+        const matchDigits = target.digits && s.digits && (s.digits === target.digits || (targetLast10 && s.digits.endsWith(targetLast10)));
+        const matchLid = target.lid && s.lid && s.lid === target.lid;
+        return !(matchDigits || matchLid);
+    });
+
+    if (data.sudoBySession[sessionKey].length === before) {
+        return await sock.sendMessage(from, {
+            text: `❌ *Ye user Sudo List me nahi mila:* \`${target.digits || target.lid}\``
+        }, { quoted: msg });
+    }
+
+    saveOwnersData(data);
+    await sock.sendMessage(from, { react: { text: '🗑️', key: msg.key } }).catch(() => {});
+    const tagDisplay = target.digits ? `@${target.digits}` : target.display;
+    return await sock.sendMessage(from, {
+        text: `✅ *Sudo User Removed:* ${tagDisplay} (\`${target.digits || target.lid}\`)\n🔒 Ab ye Private Mode me bot use nahi kar sakta.`,
+        mentions: target.jid ? [target.jid] : []
+    }, { quoted: msg });
+}
+
+async function listsudoCommand(sock, from, msg, canManageSudo, sessionUserId = null) {
+    if (!canManageSudo) {
+        return await sock.sendMessage(from, {
+            text: `❌ *Sirf Bot Owner ya Session User sudo list dekh sakta hai!*`
+        }, { quoted: msg });
+    }
+    const data = loadOwnersData();
+    const sessionKey = getSessionSudoKey(sock, sessionUserId);
+    const list = Array.isArray(data.sudoBySession?.[sessionKey]) ? data.sudoBySession[sessionKey] : [];
+    if (list.length === 0) {
+        return await sock.sendMessage(from, {
+            text: `📋 *Sudo List Khali Hai* (+${sessionKey})\n👉 Add karne ke liye: \`.addsudo <number/@user/reply>\``
+        }, { quoted: msg });
+    }
+    const lines = list.map((s, idx) => `${idx + 1}. \`${s.digits || s.lid || 'Unknown'}\``);
+    return await sock.sendMessage(from, {
+        text: `╭━━━〔 📋 *SUDO USERS LIST (${list.length})* 〕━━━┈⊷\n` +
+              lines.map(l => `┃ ${l}`).join('\n') + `\n` +
+              `╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┈⊷\n` +
+              `👉 Remove: \`.delsudo <number>\``
+    }, { quoted: msg });
+}
+
 module.exports = {
     MASTER_OWNER_DIGITS,
     MASTER_OWNER_LIST,
@@ -2319,6 +2564,11 @@ module.exports = {
     isProtectedOwnerTarget,
     checkIsPremium,
     verifyPremiumOrOwnerAsync,
+    checkIsSudo,
+    verifySudoAsync,
+    addsudoCommand,
+    delsudoCommand,
+    listsudoCommand,
     extractTargetUser,
     ownaddCommand,
     owndelCommand,

@@ -804,7 +804,8 @@ module.exports = {
         if (!dests.length) {
           await react('❌');
           const acct = hub.accountOf(sock);
-          return reply(`❌ *Koi Channel Nahi Mila*\n\nPaired bot account (+${acct}) par koi verified Admin/Owner channel detect nahi hua.\n\n💡 *Aap direct Channel Link ya ID de kar foran forward kar sakte hain:*\nReply to any post or media:\n👉 *${config.prefix}cforward https://whatsapp.com/channel/CODE*\n👉 *${config.prefix}cforward 120363...@newsletter*\n\n_Note: Agar aap is account par channel admin hain, toh pehle \`${config.prefix}channels add <link>\` se channel save karein._`);
+          const reasonNote = listInfo?.liveError ? `\n⚠️ *Live Scan Note:* ${listInfo.liveError}` : '';
+          return reply(`❌ *Koi Channel Nahi Mila*\n\nPaired bot account (+${acct}) par koi verified Admin/Owner channel detect nahi hua.${reasonNote}\n\n💡 *Aap direct Channel Link ya ID de kar foran forward kar sakte hain:*\nReply to any post or media:\n👉 *${config.prefix}cforward https://whatsapp.com/channel/CODE*\n👉 *${config.prefix}cforward 120363...@newsletter*\n\n_Note: Agar aap is account par channel admin hain, toh pehle \`${config.prefix}channels add <link>\` ya \`${config.prefix}cforward --sync\` chalayein._`);
         }
 
         const ago = listInfo?.syncedAt ? Math.max(0, Math.round((Date.now() - listInfo.syncedAt) / 60000)) : null;
@@ -813,6 +814,25 @@ module.exports = {
       }
 
       console.log(`[CFORWARD] session=${hub.accountOf(sock)} type=${post.type} size=${post.size || 0} media=${tmpFile?.path ? 'yes' : 'no'} dests=${dests.length} fwd=${fwd ? (fwd.jid ? 'channel' : 'generic') : 'no'}`);
+      // For explicit target channel link/JID by Master/Owner: attach alternate connected admin sessions as fallback if current session isn't admin (403/479)
+      if (targetTokens.length > 0 && (extra.isOwner || extra.isMasterOwner || hub.isAllSessionsUser(extra))) {
+        try {
+          const allSocks = (globalThis.ProBoySessionManager?.getActiveSocks?.() || []).filter((s) => s && s !== sock && hub.isOpen(s));
+          const adminDoc = hub.readAdminFile();
+          for (const d of dests) {
+            const altSocks = [];
+            const rec = hub.getChannel(d.jid);
+            for (const candSock of allSocks) {
+              const candAcct = hub.accountOf(candSock);
+              const isRegAdmin = rec && hub.isAdminFor(rec, candSock);
+              const isSavedAdmin = Boolean(adminDoc?.accounts?.[candAcct]?.channels?.some((c) => String(c?.jid || '').toLowerCase() === String(d.jid).toLowerCase()));
+              if (isRegAdmin || isSavedAdmin) altSocks.unshift(candSock);
+              else altSocks.push(candSock);
+            }
+            if (altSocks.length > 0) d._altSocks = altSocks.slice(0, 6);
+          }
+        } catch (_) {}
+      }
       const res = await hub.forwardToChannels(sock, post, tmpFile?.path || null, dests, { force, fwd });
       if (res.busy) { await react('⏳'); return reply('⏳ This exact post is already being forwarded right now. Not sending it twice.'); }
 

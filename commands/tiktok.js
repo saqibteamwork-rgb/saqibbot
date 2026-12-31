@@ -17,6 +17,7 @@
 
 const axios = require('axios');
 const cheerio = require('cheerio');
+const converter = require('../lib/converter');
 let ttdl;
 try {
     ttdl = require('ruhend-scraper').ttdl;
@@ -540,15 +541,78 @@ async function tiktokAudioCommand(sock, from, msg, q) {
             }, { quoted: msg });
         }
 
-        const audioLink = data.audioUrl || data.videoUrl;
-        const cleanTitle = (data.title || 'TikTok Audio').replace(/\s+/g, ' ').trim().slice(0, 60);
+        const cleanTitle = (data.title || 'TikTok Audio').replace(/[\\/:*?"<>|]+/g, '').replace(/\s+/g, ' ').trim().slice(0, 60) || 'TikTok Audio';
+        const wantsVoiceNote = /\b(ptt|voice|vn|voicenote)\b/i.test(String(q || ''));
 
-        await sock.sendMessage(from, {
-            audio: { url: audioLink },
-            mimetype: 'audio/mp4',
-            fileName: `${cleanTitle}.mp3`,
-            ptt: false
-        }, { quoted: msg });
+        // Download actual audio/video bytes into a Buffer (fixes unsavable/unplayable CDN URL + audio/mp4 mismatch)
+        const candidateUrls = [data.audioUrl, data.videoUrl].filter(Boolean);
+        let rawBuffer = null;
+        let sourceExt = 'mp3';
+        for (const candidateUrl of candidateUrls) {
+            try {
+                const res = await axios.get(candidateUrl, {
+                    responseType: 'arraybuffer',
+                    timeout: 45000,
+                    headers: {
+                        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+                        'Referer': candidateUrl.includes('ssstik') || candidateUrl.includes('tikcdn') ? 'https://ssstik.io/' : 'https://www.tiktok.com/'
+                    }
+                });
+                const buf = Buffer.from(res.data || []);
+                if (buf.length > 512) {
+                    rawBuffer = buf;
+                    const ct = String(res.headers?.['content-type'] || '').toLowerCase();
+                    if (ct.includes('mp4') || ct.includes('video') || candidateUrl === data.videoUrl) sourceExt = 'mp4';
+                    else if (ct.includes('ogg') || ct.includes('opus')) sourceExt = 'ogg';
+                    else if (ct.includes('aac') || ct.includes('m4a')) sourceExt = 'm4a';
+                    else sourceExt = 'mp3';
+                    break;
+                }
+            } catch (dlErr) {
+                console.warn('[TikTok Audio] Buffer fetch failed for URL, trying fallback:', dlErr.message);
+            }
+        }
+
+        if (rawBuffer) {
+            let finalAudioBuffer = rawBuffer;
+            let finalMime = 'audio/mpeg';
+            let isPtt = false;
+
+            try {
+                if (wantsVoiceNote) {
+                    finalAudioBuffer = await converter.toPTT(rawBuffer, sourceExt);
+                    finalMime = 'audio/ogg; codecs=opus';
+                    isPtt = true;
+                } else {
+                    finalAudioBuffer = await converter.toAudio(rawBuffer, sourceExt);
+                    finalMime = 'audio/mpeg';
+                    isPtt = false;
+                }
+            } catch (convErr) {
+                console.warn('[TikTok Audio] ffmpeg conversion failed, falling back to PTT/raw:', convErr.message);
+                if (sourceExt === 'ogg') {
+                    finalMime = 'audio/ogg; codecs=opus';
+                    isPtt = true;
+                } else if (sourceExt === 'mp4' || sourceExt === 'm4a') {
+                    finalMime = 'audio/mp4';
+                }
+            }
+
+            await sock.sendMessage(from, {
+                audio: finalAudioBuffer,
+                mimetype: finalMime,
+                ...(isPtt ? {} : { fileName: `${cleanTitle}.mp3` }),
+                ptt: isPtt
+            }, { quoted: msg });
+        } else {
+            const fallbackUrl = data.audioUrl || data.videoUrl;
+            await sock.sendMessage(from, {
+                audio: { url: fallbackUrl },
+                mimetype: 'audio/mpeg',
+                fileName: `${cleanTitle}.mp3`,
+                ptt: false
+            }, { quoted: msg });
+        }
 
         await sock.sendMessage(from, { react: { text: '🎵', key: msg.key } }).catch(() => {});
     } catch (e) {

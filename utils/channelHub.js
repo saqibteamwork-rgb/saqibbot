@@ -67,7 +67,18 @@ const ADMIN_ROLES = new Set(['OWNER', 'ADMIN']);
 const isNewsletterJid = (j) => typeof j === 'string' && j.endsWith('@newsletter');
 const accountOf = (sock) => {
   const id = sock?.user?.id || sock?.userId || '';
-  return String(id).split(':')[0].split('@')[0];
+  return String(id).split(':')[0].split('@')[0].replace(/[^0-9]/g, '');
+};
+const accountIdsFor = (sock) => {
+  const ids = new Set();
+  const add = (v) => {
+    const d = String(v || '').split(':')[0].split('@')[0].replace(/[^0-9]/g, '');
+    if (d) ids.add(d);
+  };
+  add(sock?.user?.id);
+  add(sock?.userId);
+  add(sock?.user?.lid);
+  return [...ids];
 };
 /** Baileys rc14 wraps the websocket: `ws.isOpen` is a getter, `ws.readyState` does not exist. Support both. */
 const isOpen = (sock) => {
@@ -128,8 +139,8 @@ function parseMeta(raw) {
   const r = raw.result && typeof raw.result === 'object' ? raw.result : raw;
   if (typeof r.id !== 'string') return null;
   const thread = r.thread_metadata || {};
-  const viewer = r.viewer_metadata || {};
-  const role = String(viewer.role || r.role || r.viewer_role || '').toUpperCase() || null;
+  const viewer = r.viewer_metadata || thread.viewer_metadata || r.viewerMetadata || {};
+  const role = String(viewer.role || viewer.viewer_role || r.role || r.viewer_role || '').toUpperCase() || null;
   return {
     jid: r.id,
     name: txt(thread.name) || r.name || null,
@@ -160,7 +171,13 @@ function removeChannel(jid) {
 }
 function listChannels() { load(); return Object.values(state.channels); }
 
-const roleFor = (rec, sock) => rec?.accounts?.[accountOf(sock)]?.role || null;
+const roleFor = (rec, sock) => {
+  for (const acct of accountIdsFor(sock)) {
+    const r = rec?.accounts?.[acct]?.role;
+    if (r) return r;
+  }
+  return null;
+};
 const isAdminFor = (rec, sock) => ADMIN_ROLES.has(roleFor(rec, sock));
 const verifiedFresh = (rec, sock, ttl) => {
   const a = rec?.accounts?.[accountOf(sock)];
@@ -189,6 +206,9 @@ async function verifyChannel(sock, jid, { force = false } = {}) {
       rec.verification = meta.verification ?? rec.verification;
       rec.creationTime = meta.creationTime ?? rec.creationTime;
       rec.accounts[accountOf(sock)] = { role: meta.role, verifiedAt: Date.now(), error: null };
+      if (ADMIN_ROLES.has(meta.role)) {
+        try { writeAdminFile(accountOf(sock), [rec]); } catch (_) {}
+      }
       markDirty();
       return { ok: true, rec };
     } catch (e) {
@@ -1202,8 +1222,16 @@ function scheduleAutoSync(sock) {
 async function eligibleDestinations(sock, { excludeJid = null, forceLive = false } = {}) {
   load();
   const acct = accountOf(sock);
+  const acctIds = accountIdsFor(sock);
+  const findSaved = () => {
+    for (const aid of acctIds) {
+      const s = savedAdminFor(aid);
+      if (s && s.recs && s.recs.length > 0) return s;
+    }
+    return null;
+  };
   // 1) Fast Path: the saved list for THIS session (database/my_admin_channels.json)
-  const saved = savedAdminFor(acct);
+  const saved = findSaved();
   if (saved && !forceLive && saved.recs && saved.recs.length > 0) {
     return { eligible: saved.recs.filter((r) => r.jid !== excludeJid), rejected: [], source: 'saved', syncedAt: saved.syncedAtMs, account: acct };
   }
@@ -1212,12 +1240,17 @@ async function eligibleDestinations(sock, { excludeJid = null, forceLive = false
   if (live.ok && live.admin && live.admin.length > 0) return { eligible: live.admin.filter((r) => r.jid !== excludeJid), rejected: [], source: 'live', syncedAt: Date.now(), account: acct };
   // 3) WhatsApp not reachable or returned 0: saved list is much better than empty
   if (saved && saved.recs && saved.recs.length > 0) return { eligible: saved.recs.filter((r) => r.jid !== excludeJid), rejected: [], source: 'saved-fallback', syncedAt: saved.syncedAtMs, account: acct, liveError: live?.error || null };
+  // 4) Check state.channels (channels_v1.json) for any channel already verified as OWNER/ADMIN for this session (e.g. via .channels add)
+  const stateAdmins = listChannels().filter((r) => r.jid !== excludeJid && isAdminFor(r, sock));
+  if (stateAdmins.length > 0) {
+    if (acct) writeAdminFile(acct, stateAdmins);
+    return { eligible: stateAdmins, rejected: [], source: 'registry', syncedAt: Date.now(), account: acct, liveError: live?.error || null };
+  }
   try { for (const e of require('./channelManager').getNewsletters()) ensureChannel(e.id, 'managed'); } catch { /* optional */ }
   const eligible = [], rejected = [];
   const checkedJids = new Set();
 
-  // 4) Minimal targeted check: check ONLY channels already marked as admin for this account, or max 5 candidate channels
-  // NEVER loop over 180+ channels (which triggers WhatsApp rate-overlimit on Mex GraphQL).
+  // 5) Targeted candidate verification across saved admin file, registry, List B, and ARC channels (max 25)
   const candidateJids = new Set();
   try {
     const adminObj = readAdminFile();
@@ -1227,25 +1260,43 @@ async function eligibleDestinations(sock, { excludeJid = null, forceLive = false
       }
     }
   } catch (_) {}
+  for (const r of listChannels()) {
+    if (r?.jid && r.jid !== excludeJid) candidateJids.add(r.jid);
+  }
+  try {
+    const listB = await readListBWithCloudFallback();
+    for (const c of (listB?.channels || [])) {
+      if (c?.jid && c.jid !== excludeJid) candidateJids.add(c.jid);
+    }
+  } catch (_) {}
+  try {
+    const arcPath = path.join(__dirname, '..', 'data', 'channel_arc.json');
+    if (fs.existsSync(arcPath)) {
+      const arc = JSON.parse(fs.readFileSync(arcPath, 'utf8') || '{}');
+      for (const jid of Object.keys(arc.channels || {})) {
+        if (isNewsletterJid(jid) && jid !== excludeJid) candidateJids.add(jid);
+      }
+    }
+  } catch (_) {}
 
-  for (const jid of Array.from(candidateJids).slice(0, 5)) {
+  for (const jid of Array.from(candidateJids).slice(0, 25)) {
     if (checkedJids.has(jid)) continue;
     checkedJids.add(jid);
     try {
       const rec = ensureChannel(jid, 'discovered');
-      const v = await verifyChannel(sock, jid, { force: false });
+      const v = await verifyChannel(sock, jid, { force: forceLive });
       if (v.ok && isAdminFor(rec, sock)) {
         eligible.push(rec);
       }
-      await sleep(300);
+      await sleep(250);
     } catch (_) {}
   }
 
-  if (eligible.length > 0) {
+  if (eligible.length > 0 && acct) {
     writeAdminFile(acct, eligible);
   }
 
-  return { eligible, rejected };
+  return { eligible, rejected, liveError: live?.error || null, account: acct };
 }
 
 /**

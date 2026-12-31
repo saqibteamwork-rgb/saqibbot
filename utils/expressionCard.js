@@ -11,6 +11,8 @@
  * ============================================================================
  */
 
+const fs = require('fs');
+const path = require('path');
 const sharp = require('sharp');
 const axios = require('axios');
 const { jidNormalizedUser } = require('@whiskeysockets/baileys');
@@ -78,6 +80,13 @@ const EXPRESSION_LINES = {
         "❝ Narazgi itni lambi bhi achi nahi hoti jani,\n   Maana galti meri thi, par saza itni gehri na do ke saans bhaari lage... 🥀🖤 ❞",
         "❝ Kabhi kabhi ek chhoti si galti sab kuch chheen leti hai,\n   Dil se maafi maangta hoon — wapas aa jao, bohot yaad aate ho... 🥺💧 ❞",
         "❝ Log kehte hain waqt har zakhm bhar deta hai,\n   Par sach yeh hai ke apno ki kami kabhi poori nahi hoti... I am sorry! 🌧️💔 ❞"
+    ],
+    newyear: [
+        "❝ Naya Saal 2027 Mubarak Ho! ✨🎆\n   Allah kare yeh saal aapki zindagi mein khushiyan, sehat aur kamyabiyan laye... 🥂💖 ❞",
+        "❝ Goodbye 2026, Welcome 2027! 🎉🌟\n   Har subah nayi umeed, har shaam sukoon aur har din kamyabi se bhara ho... Happy New Year! 🥳✨ ❞",
+        "❝ Dua hai ke 2027 aapke liye barkat aur rehmat ka saal sabit ho,\n   Aapke har khwab poore hon aur muskurahat hamesha qaim rahe... 🎆🤲💫 ❞",
+        "❝ Wishing you 365 days of joy, 52 weeks of success & endless blessings!\n   Naya Saal bohot bohot mubarak ho jani... 🎉🥂🌟 ❞",
+        "❝ Purane gham bhool kar naye safar ka aaghaz karein,\n   Happy New Year 2027! Khuda aapko hamesha khush aur salamat rakhe... 🎇❤️✨ ❞"
     ]
 };
 
@@ -129,6 +138,23 @@ const CARD_THEMES = {
         subColor: '#bfdbfe',
         particleColor: '#cbd5e1',
         isRain: true
+    },
+    newyear: {
+        react: '🎆',
+        title: 'HAPPY NEW YEAR 2027',
+        headerTag: '🎆 *HAPPY NEW YEAR 2027* 🥂',
+        cardBadge: 'Welcome 2027 - Stay Blessed',
+        footerMood: 'Naya Saal Mubarak · Joy & Success 2027 🎆',
+        bg0: '#4a2c00',
+        bg1: '#1f102e',
+        bg2: '#07040f',
+        aura: '#f59e0b',
+        neon: '#fbbf24',
+        ring: '#fde68a',
+        subColor: '#fef08a',
+        particleColor: '#fcd34d',
+        isRain: false,
+        isFireworks: true
     }
 };
 
@@ -195,6 +221,19 @@ function resolveTargetAndSender(msg, args = []) {
 }
 
 async function fetchRandomArtworkBuffer(type) {
+    if (type === 'newyear') {
+        try {
+            const localPath = path.join(__dirname, '..', 'public', 'newyear2027.png');
+            if (fs.existsSync(localPath)) {
+                const buf = await fs.promises.readFile(localPath);
+                if (buf && buf.length > 1000) {
+                    return { buffer: buf, url: 'local:newyear2027.png' };
+                }
+            }
+        } catch {
+            // Fall through to remote pool if unavailable
+        }
+    }
     const list = EXPRESSION_IMAGE_URLS[type] || EXPRESSION_IMAGE_URLS.love;
     const shuffled = [...list].sort(() => Math.random() - 0.5).slice(0, 3);
     for (const url of shuffled) {
@@ -283,7 +322,22 @@ async function generateExpressionCard({ type = 'love', rawAvatarBuffer = null, a
             <line x1="1120" y1="360" x2="1105" y2="410"/><line x1="510" y1="530" x2="495" y2="575"/>
             <line x1="980" y1="520" x2="965" y2="565"/><line x1="620" y1="310" x2="606" y2="352"/>
         </g>`
-        : `
+        : theme.isFireworks
+            ? `
+        <g stroke="${theme.particleColor}" stroke-width="2" stroke-linecap="round" opacity="0.45">
+            <line x1="540" y1="95" x2="560" y2="95"/><line x1="550" y1="85" x2="550" y2="105"/>
+            <line x1="543" y1="88" x2="557" y2="102"/><line x1="557" y1="88" x2="543" y2="102"/>
+            <line x1="1075" y1="115" x2="1105" y2="115"/><line x1="1090" y1="100" x2="1090" y2="130"/>
+            <line x1="1080" y1="105" x2="1100" y2="125"/><line x1="1100" y1="105" x2="1080" y2="125"/>
+            <line x1="520" y1="555" x2="544" y2="555"/><line x1="532" y1="543" x2="532" y2="567"/>
+            <line x1="1065" y1="520" x2="1095" y2="520"/><line x1="1080" y1="505" x2="1080" y2="535"/>
+        </g>
+        <g fill="${theme.particleColor}">
+            <circle cx="620" cy="60" r="3" opacity="0.65"/><circle cx="980" cy="70" r="3.5" opacity="0.6"/>
+            <circle cx="1135" cy="270" r="3" opacity="0.5"/><circle cx="495" cy="310" r="2.5" opacity="0.45"/>
+            <circle cx="650" cy="590" r="2.5" opacity="0.5"/><circle cx="995" cy="585" r="3" opacity="0.55"/>
+        </g>`
+            : `
         <g fill="${theme.particleColor}">
             <circle cx="520" cy="95" r="3" opacity="0.45"/><circle cx="1090" cy="115" r="3.5" opacity="0.4"/>
             <circle cx="575" cy="545" r="2.5" opacity="0.35"/><circle cx="1045" cy="520" r="3" opacity="0.35"/>
@@ -292,6 +346,9 @@ async function generateExpressionCard({ type = 'love', rawAvatarBuffer = null, a
         </g>`;
 
     const safeLabel = escapeXml(targetLabel.slice(0, 26));
+    const titleText = String(theme.title || '');
+    const titleFontSize = titleText.length > 14 ? 40 : 60;
+    const titleLetterSpacing = titleText.length > 14 ? 3 : 8;
 
     // Center card cleanly if artwork isn't available; dual-pane hero when artwork is loaded
     const textCenterX = roundedArt ? avatarCenterX : 600;
@@ -328,7 +385,7 @@ async function generateExpressionCard({ type = 'love', rawAvatarBuffer = null, a
         <circle cx="${dpCenterX}" cy="${avatarCenterY}" r="108" stroke="${theme.ring}" stroke-width="4" fill="none"/>
 
         <!-- Main Title -->
-        <text x="${textCenterX}" y="405" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif" font-weight="900" font-size="60" fill="#ffffff" text-anchor="middle" letter-spacing="8">${escapeXml(theme.title)}</text>
+        <text x="${textCenterX}" y="405" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif" font-weight="900" font-size="${titleFontSize}" fill="#ffffff" text-anchor="middle" letter-spacing="${titleLetterSpacing}">${escapeXml(theme.title)}</text>
 
         <!-- Recipient Pill -->
         <rect x="${textCenterX - 180}" y="432" width="360" height="52" rx="26" fill="${theme.bg0}" stroke="${theme.ring}" stroke-width="2" opacity="0.85"/>

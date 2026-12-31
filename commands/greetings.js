@@ -290,6 +290,10 @@ async function sadgirlCommand(sock, from, msg, args = []) {
     return sendExpressionCard(sock, from, msg, 'sorry', args);
 }
 
+async function newYearCommand(sock, from, msg, args = []) {
+    return sendExpressionCard(sock, from, msg, 'newyear', args);
+}
+
 async function mdCommand(sock, from, msg, args = []) {
     try {
         await sock.sendMessage(from, { react: { text: '🚀', key: msg.key } }).catch(() => {});
@@ -346,6 +350,7 @@ module.exports = {
     sorryCommand,
     hiCommand,
     sadgirlCommand,
+    newYearCommand,
     mdCommand,
     autoreplyCommand
 };

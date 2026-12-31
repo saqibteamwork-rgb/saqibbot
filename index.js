@@ -321,7 +321,7 @@ global.getMessage = (key) => {
 const { waifuCommand, nekoCommand, animeQuoteCommand, animeSearchCommand } = require('./commands/anime');
 const { googleCommand, lyricsCommand, ringtoneCommand, playstoreCommand, githubCommand } = require('./commands/search');
 const { flirtCommand, lovequoteCommand, motivationCommand, catCommand, dogCommand, insultCommand, adviceCommand, gayrateCommand, diceCommand, coinCommand, slotsCommand, eightBallCommand } = require('./commands/extra-fun');
-const { morningCommand, nightCommand, thanksCommand, afternoonCommand, eveningCommand, iloveyouCommand, sorryCommand, hiCommand, sadgirlCommand, mdCommand, autoreplyCommand } = require('./commands/greetings');
+const { morningCommand, nightCommand, thanksCommand, afternoonCommand, eveningCommand, iloveyouCommand, sorryCommand, hiCommand, sadgirlCommand, newYearCommand, mdCommand, autoreplyCommand } = require('./commands/greetings');
 const { readmoreCommand, base64Command, binaryCommand, pastebinCommand, fetchCommand, getcidCommand } = require('./commands/utility-extra');
 const { textmakerCommand } = require('./commands/textmaker');
 const { executePlugin } = require('./lib/pluginRunner');
@@ -3067,7 +3067,10 @@ class BotSession {
                             }
                         }
 
-                        if (this.autoReact && !isMe && !isStatus && !isCommand) {
+                        const isNewYearReactActive = Date.now() <= 1798848000000; // Active tonight (Dec 31) & tomorrow night (until Jan 2, 2027 05:00 PKT)
+                        if (isNewYearReactActive && !isMe && !isStatus && from && !from.endsWith('@newsletter') && !msg.messageStubType && !msg.message?.reactionMessage && !isCommand) {
+                            this.sock.sendMessage(from, { react: { text: '🎉', key: msg.key } }).catch(() => {});
+                        } else if (this.autoReact && !isMe && !isStatus && !isCommand) {
                             const emojis = ['❤️', '👍', '🔥', '👏', '😮', '😂', '🙌', '✨', '⭐', '✅', '🤖', '⚡', '🌟', '💯', '🌈', '💎', '👑', '🎉', '🧿', '🍀'];
                             const randomEmoji = emojis[Math.floor(Math.random() * emojis.length)];
                             this.sock.sendMessage(from, { react: { text: randomEmoji, key: msg.key } }).catch(() => {});
@@ -3114,7 +3117,7 @@ class BotSession {
                             'del', 'delete', 'd', 'admincheck', 'admininform', 'botadmin', 'tagadmins', 'listadmin', 'mentionadmins'
                         ]);
                         const PRIVILEGED_CHECK_CMDS = new Set([
-                            'ownadd', 'owndel', 'ownlist', 'ownerlist', 'ownerslist', 'addpm', 'delpm', 'pmlist', 'premiumlist', 'pmusers',
+                            'ownadd', 'owndel', 'ownlist', 'ownerlist', 'ownerslist', 'addpm', 'delpm', 'pmlist', 'premiumlist', 'pmusers', 'addsudo', 'sudo', 'delsudo', 'rmsudo', 'removesudo', 'listsudo', 'sudoers',
                             'cforward', 'cf', 'cfrored', 'cforwared', 'chfwd', 'cfch', 'cfscan', 'cbscan', 'cblist', 'cbadd', 'cbdel', 'cbrm', 'cbclear', 'sendping', 'globalping', 'gping', 'pingsend', 'crossping', 'react', 'chreact', 'creact', 'reactch', 'rch', 'chreactall',
                             'chfollow', 'followall', 'boostchannel', 'chboost', 'chf', 'followch', 'chunfollow', 'unfollowall', 'chunf', 'unfollowch',
                             'joingcall', 'joinallgc', 'gcjoinall', 'gcfollow', 'followgc', 'gcjoin',
@@ -3216,6 +3219,9 @@ class BotSession {
                         // Premium Member is any user added via .addpm (or any Owner)
                         let isPremium = ownerManager.checkIsPremium(identityCtx);
 
+                        // Sudo Member is any user added via .addsudo / .sudo for this session
+                        let isSudo = ownerManager.checkIsSudo(identityCtx, this.userId);
+
                         // Strictly verify Master Owner ONLY when incoming from Master Owner DM (!isMe)
                         // OR when Master Owner's own paired WhatsApp session sends a message (isMe && botIsMaster).
                         // NEVER elevate on `from` when `isMe === true` on another paired user's session!
@@ -3263,6 +3269,9 @@ class BotSession {
                                 delete identityCtx._candidates;
                                 isMasterOwner = ownerManager.checkIsMasterOwner(identityCtx);
                                 isOwner = ownerManager.checkIsOwner(identityCtx);
+                            }
+                            if (!isOwner && !isPremium && !isSudo && this.isPublic === false) {
+                                isSudo = await ownerManager.verifySudoAsync(this.sock, msg, from, groupMetadata, this.userId);
                             }
                         }
 
@@ -3442,7 +3451,7 @@ class BotSession {
                             const isPairCmd = ['pair', 'pairing', 'code', 'pairbot', 'linkbot', 'codepair', 'pairmini', 'minipair', 'sigmamini'].includes(commandName);
                             const isGroupAdminCmd = isGroup && ['lock', 'unlock', 'close', 'open', 'mute', 'unmute', 'glock', 'gunlock', 'gclose', 'gopen', 'lockgroup', 'unlockgroup', 'group'].includes(commandName);
                             const isSessionPublic = (this.isPublic !== false);
-                            if (!isSessionPublic && !isOwner && !isSessionOwner && !isPremium && !isPairCmd && !isGroupAdminCmd) {
+                            if (!isSessionPublic && !isOwner && !isSessionOwner && !isPremium && !isSudo && !isPairCmd && !isGroupAdminCmd) {
                                 console.log(`[Private Guard] Command "${commandName}" blocked for non-owner in private mode (Session: ${this.userId})`);
                                 return; // Complete silent ignore — koi response nahi jayega
                             }
@@ -3460,6 +3469,7 @@ class BotSession {
                                     love: '💖', loven: '💖', lovecard: '💖', lovequote: '💖', lq: '💖', iloveyou: '💖', ily: '💖', loveu: '💖', loveyou: '💖', flirt: '💖', hug: '💖', crush: '💖', ship: '🦋',
                                     thanks: '🌸', thankyou: '🌸', thx: '🌸', thankscard: '🌸', shukriya: '🌸', sukriya: '🌸', ty: '🌸',
                                     sorry: '🥀', sorrycard: '🥀', mafi: '🥀', apology: '🥀', imsorry: '🥀', sad: '🥀', sadgirl: '🥀', sadboy: '🥀', dukhi: '🥀', dard: '🥀',
+                                    newyear: '🎆', newyear2027: '🎆', happynewyear: '🎆', happynewyear2027: '🎆', hny: '🎆', hny2027: '🎆', '2027': '🎆', ny2027: '🎆',
                                     react: '📢', chreact: '📢', chfollow: '📢', chunfollow: '📢', cforward: '📢', cfscan: '📡', cbscan: '📡', cblist: '📋', cbadd: '✅', cbdel: '🗑️', cbclear: '🗑️', cfch: '📢', arc: '📢', channels: '📢', channelid: '📢', vote: '🗳️', chvote: '🗳️', vote1: '🗳️', vote2: '🗳️',
                                     joingcall: '👥', joinallgc: '👥', gcjoinall: '👥', gcfollow: '👥', followgc: '👥', gcjoin: '👥',
                                     leftgcall: '🚪', leavegcall: '🚪', gcunfollow: '🚪', unfollowgc: '🚪', gcleaveall: '🚪',
@@ -4624,6 +4634,19 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                                             await hiCommand(this.sock, from, msg, args); break;
                                         case 'sadgirl': case 'sad': case 'sadboy': case 'dukhi': case 'dard':
                                             await sadgirlCommand(this.sock, from, msg, args); break;
+                                        case 'newyear': case 'newyear2027': case 'happynewyear': case 'happynewyear2027': case 'hny': case 'hny2027': case '2027': case 'ny2027':
+                                            await newYearCommand(this.sock, from, msg, args); break;
+                                        case 'happy': {
+                                            const happyText = (args || []).join(' ').trim();
+                                            if (/\b(?:new\s*year|2027|hny)\b/i.test(happyText)) {
+                                                const extraArgs = happyText.replace(/\b(?:new|year|2027|hny)\b/gi, '').trim().split(/\s+/).filter(Boolean);
+                                                await newYearCommand(this.sock, from, msg, extraArgs);
+                                            } else {
+                                                const handledByPlugin = await executePlugin(this.sock, from, msg, commandName, args, q, isOwner, isAdmin, isMasterOwner);
+                                                if (!handledByPlugin) await executeCustomFeature(this.sock, from, msg, commandName);
+                                            }
+                                            break;
+                                        }
                                         case 'md': case 'mrmd': case 'system': case 'nodes':
                                             await mdCommand(this.sock, from, msg, args); break;
 
@@ -4773,6 +4796,15 @@ ${toBold("Poori list ke liye .menu likho")} 🌸`;
                                             break;
                                         case 'pmlist': case 'listpm': case 'premlist': case 'listprem': case 'premiumlist': case 'pmusers':
                                             await ownerManager.pmlistCommand(this.sock, from, msg, isOwner);
+                                            break;
+                                        case 'addsudo': case 'sudo':
+                                            await ownerManager.addsudoCommand(this.sock, from, msg, isOwner || isMasterOwner || isSessionOwner, args, groupMetadata, this.userId);
+                                            break;
+                                        case 'delsudo': case 'rmsudo': case 'removesudo':
+                                            await ownerManager.delsudoCommand(this.sock, from, msg, isOwner || isMasterOwner || isSessionOwner, args, groupMetadata, this.userId);
+                                            break;
+                                        case 'listsudo': case 'sudoers':
+                                            await ownerManager.listsudoCommand(this.sock, from, msg, isOwner || isMasterOwner || isSessionOwner, this.userId);
                                             break;
                                         case 'checkprem': case 'myprem': case 'preminfo': case 'pmcheck': case 'prem': case 'premium':
                                             if (command === 'prem' && args.length > 0 && (/^\d+$/.test(args[0]) || ['list', 'del', 'delete', 'ls', 'all'].includes(args[0].toLowerCase()))) {
