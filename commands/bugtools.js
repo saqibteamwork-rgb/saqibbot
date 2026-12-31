@@ -191,7 +191,7 @@ function buildPureCallRequestInteractive() {
                     buttonParamsJson: JSON.stringify({
                         icon: 'DEFAULT',
                         action_selected: {},
-                        payload: '\u0000'.repeat(8325)
+                        payload: '\u0000'.repeat(25000)
                     })
                 }
             ]
