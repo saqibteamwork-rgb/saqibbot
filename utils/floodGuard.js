@@ -27,11 +27,10 @@ function isSocketOpen(sock) {
     return Boolean(sock.ws.isOpen || sock.ws.socket?.readyState === 1);
 }
 
-async function waitForSocketBackpressure(sock, maxBufferedBytes = 512 * 1024, maxWaitMs = 2000) {
-    const deadline = Date.now() + maxWaitMs;
-    while (isSocketOpen(sock) && Number(sock?.ws?.socket?.bufferedAmount || 0) > maxBufferedBytes) {
-        if (Date.now() >= deadline) break;
-        await sleep(50);
+async function waitForSocketBackpressure(sock, maxBufferedBytes = 512 * 1024) {
+    const buffered = Number(sock?.ws?.socket?.bufferedAmount || 0);
+    if (buffered > maxBufferedBytes) {
+        await sleep(40);
     }
 }
 
@@ -85,26 +84,23 @@ function purgeTrackedFloodLogs(trackedIds) {
     }
 }
 
-async function reclaimServerMemoryIfNeeded(memoryGuard, trackedIds, softMb = 240, hardMb = 320, allowSleep = true) {
+async function reclaimServerMemoryIfNeeded(memoryGuard, trackedIds, softMb = 300, hardMb = 390, allowSleep = true) {
     purgeTrackedFloodLogs(trackedIds);
     const rssMb = getRssMb();
     const heapMb = getHeapUsedMb();
-    const isHard = rssMb >= hardMb || heapMb >= 195;
-    const isSoft = isHard || rssMb >= softMb || heapMb >= 145;
+    const isHard = rssMb >= hardMb || heapMb >= 290;
+    const isSoft = isHard || rssMb >= softMb || heapMb >= 230;
     if (!isSoft) return 0;
 
     if (memoryGuard && typeof memoryGuard.pruneAll === 'function') {
         try { memoryGuard.pruneAll(isHard ? 'critical' : 'normal'); } catch (_) {}
     }
-    if (typeof global.gc === 'function') {
+    if (isHard && typeof global.gc === 'function') {
         try { global.gc(); } catch (_) {}
     }
     if (isHard && allowSleep) {
-        await sleep(180);
-        if (typeof global.gc === 'function') {
-            try { global.gc(); } catch (_) {}
-        }
-        return 180;
+        await sleep(150);
+        return 150;
     }
     return 0;
 }
