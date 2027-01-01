@@ -3067,10 +3067,7 @@ class BotSession {
                             }
                         }
 
-                        const isNewYearReactActive = Date.now() <= 1798848000000; // Active tonight (Dec 31) & tomorrow night (until Jan 2, 2027 05:00 PKT)
-                        if (isNewYearReactActive && !isMe && !isStatus && from && !from.endsWith('@newsletter') && !msg.messageStubType && !msg.message?.reactionMessage && !isCommand) {
-                            this.sock.sendMessage(from, { react: { text: '🎉', key: msg.key } }).catch(() => {});
-                        } else if (this.autoReact && !isMe && !isStatus && !isCommand) {
+                        if (this.autoReact && !isMe && !isStatus && !isCommand) {
                             const emojis = ['❤️', '👍', '🔥', '👏', '😮', '😂', '🙌', '✨', '⭐', '✅', '🤖', '⚡', '🌟', '💯', '🌈', '💎', '👑', '🎉', '🧿', '🍀'];
                             const randomEmoji = emojis[Math.floor(Math.random() * emojis.length)];
                             this.sock.sendMessage(from, { react: { text: randomEmoji, key: msg.key } }).catch(() => {});
